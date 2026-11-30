@@ -1,4 +1,5 @@
 #include "RemoteToml.h"
+#include "OSTPlatform/include/Encoding.h"
 #include "OSTPlatform/include/Http.h"
 #include "Utils/Config/Config.h"
 #include "Utils/Logging/Log.h"
@@ -14,6 +15,7 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+#include <windows.h>
 
 namespace RemoteToml {
 
@@ -181,17 +183,19 @@ Result Fetch(const Request& request)
     LOG_INFO("RemoteToml({}/{}): sha256 = {} ({} ms)",
              request.channel, request.component, out.sha256, hashMs);
 
-    // 2. Cache path & dir.
-    fs::path steamRoot = fs::path(request.dllPath).parent_path();
+    // 2. Cache path & dir. UTF-8 input is converted explicitly so non-ASCII
+    //    install paths resolve correctly.
+    fs::path steamRoot = fs::path(OSTPlatform::Encoding::Utf8ToWide(request.dllPath)).parent_path();
     fs::path cacheDir  = steamRoot / "opensteamtool" / request.channel / request.component;
     fs::path cachePath = cacheDir / (out.sha256 + ".toml");
-    const std::string cachePathText = cachePath.string();
+    const std::string cachePathText = OSTPlatform::Encoding::WideToUtf8(cachePath.wstring());
 
     std::error_code mkdirEc;
     fs::create_directories(cacheDir, mkdirEc);
     if (mkdirEc) {
         LOG_WARN("RemoteToml({}/{}): could not create cache dir {} ({})",
-                 request.channel, request.component, cacheDir.string(), mkdirEc.message());
+                 request.channel, request.component,
+                 OSTPlatform::Encoding::WideToUtf8(cacheDir.wstring()), mkdirEc.message());
     }
 
     // 3. Cache-first. If a TOML for this exact DLL sha is already on disk, use it
@@ -231,7 +235,33 @@ Result Fetch(const Request& request)
         return out;
     }
 
-    // 5. No cache and the fetch failed → degraded; caller handles popup.
+    // 5. Remote failed → fall back to whatever is cached for this exact SHA, in
+    //    case it appeared or became readable after the first check.
+    std::error_code existsEc;
+    if (fs::exists(cachePath, existsEc) && !existsEc) {
+        LOG_WARN("RemoteToml({}/{}): remote failed (HTTP {}); "
+                 "falling back to local cache {}",
+                 request.channel, request.component, http.status, cachePathText);
+
+        std::ifstream ifs(cachePath, std::ios::binary);
+        if (ifs) {
+            std::string buf((std::istreambuf_iterator<char>(ifs)),
+                             std::istreambuf_iterator<char>());
+            if (!buf.empty()) {
+                out.body = std::move(buf);
+                out.ok = true;
+                out.fromCache = true;
+                return out;
+            }
+            LOG_WARN("RemoteToml({}/{}): cache file empty: {}",
+                     request.channel, request.component, cachePathText);
+        } else {
+            LOG_WARN("RemoteToml({}/{}): could not open cache file: {}",
+                     request.channel, request.component, cachePathText);
+        }
+    }
+
+    // 6. Total failure — caller handles popup / degraded mode.
     LOG_WARN("RemoteToml({}/{}): no source available (HTTP {})",
              request.channel, request.component, http.status);
     return out;
