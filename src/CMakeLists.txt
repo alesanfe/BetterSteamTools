@@ -281,4 +281,17 @@ if(OPENSTEAMTOOL_BUILD_TESTS)
         CXX_STANDARD_REQUIRED ON
     )
     add_test(NAME manifest_signature_tests COMMAND manifest_signature_tests)
+
+    # TEST-002: RemoteToml URL-template logic — header-only, no I/O deps.
+    add_executable(remote_toml_template_tests
+        tests/remote_toml_template_tests.cpp
+    )
+    target_include_directories(remote_toml_template_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    set_target_properties(remote_toml_template_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    add_test(NAME remote_toml_template_tests COMMAND remote_toml_template_tests)
 endif()

@@ -1,4 +1,5 @@
 #include "RemoteToml.h"
+#include "RemoteTomlTemplates.h"
 #include "OSTPlatform/include/Encoding.h"
 #include "OSTPlatform/include/Http.h"
 #include "Utils/Config/Config.h"
@@ -33,37 +34,15 @@ namespace {
         "https://raw.githubusercontent.com/madoiscool/steam-monitor/{channel}/{component}/{sha256}.toml",
     };
 
-    static bool HasPlaceholder(std::string_view text, std::string_view placeholder)
-    {
-        return text.find(placeholder) != std::string_view::npos;
-    }
-
-    static bool IsValidTemplate(std::string_view urlTemplate)
-    {
-        return HasPlaceholder(urlTemplate, "{channel}") &&
-               HasPlaceholder(urlTemplate, "{component}") &&
-               HasPlaceholder(urlTemplate, "{sha256}");
-    }
-
-    static void ReplaceAll(std::string& text,
-                           std::string_view from,
-                           std::string_view to)
-    {
-        size_t pos = 0;
-        while ((pos = text.find(from, pos)) != std::string::npos) {
-            text.replace(pos, from.size(), to);
-            pos += to.size();
-        }
-    }
+    using RemoteTomlTemplates::HasPlaceholder;
+    using RemoteTomlTemplates::IsValidTemplate;
 
     static std::string ExpandTemplate(std::string urlTemplate,
                                       const Request& request,
                                       std::string_view sha256)
     {
-        ReplaceAll(urlTemplate, "{channel}", request.channel);
-        ReplaceAll(urlTemplate, "{component}", request.component);
-        ReplaceAll(urlTemplate, "{sha256}", sha256);
-        return urlTemplate;
+        return RemoteTomlTemplates::ExpandTemplate(
+            std::move(urlTemplate), request.channel, request.component, sha256);
     }
 
     static std::vector<std::string> BuildUrlTemplates()
