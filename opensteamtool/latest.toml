@@ -1,3 +1,8 @@
 version = "v1.1.1"
 path    = "opensteamtool/v1.1.1/OpenSteamTool.dll"
 sha256  = "ba1175f6750b15ae4e2f62234910fa004cc07a0a82a0dd71f95a35af460357d4"
+schemaVersion = "1"
+keyId   = "bst-manifest-2026-12"
+generatedAt = "2026-12-02T08:56:54.616Z"
+expiresAt   = "2027-12-02T08:56:54.616Z"
+signature   = "7zGj9Gf7+S6a4r2SqFyXGgIF/1zVs7F/OBafElQ57EyW9Vd9pmSaoAAn6xlOLlAL9DFN4ooENBvKMk671qq8DA=="
