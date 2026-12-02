@@ -126,6 +126,19 @@ add_library(OpenSteamTool SHARED
     Utils/Tokeer/TokeerBridge.cpp
     Utils/Tokeer/TokeerUri.cpp
     Utils/Update/AppUpdater.cpp
+    Utils/Update/ManifestSignature.cpp
+
+    # Ed25519 (orlp/ed25519, public domain) — manifest signature verification (SEC-002)
+    Utils/Support/ed25519/add_scalar.c
+    Utils/Support/ed25519/fe.c
+    Utils/Support/ed25519/ge.c
+    Utils/Support/ed25519/key_exchange.c
+    Utils/Support/ed25519/keypair.c
+    Utils/Support/ed25519/sc.c
+    Utils/Support/ed25519/seed.c
+    Utils/Support/ed25519/sha512.c
+    Utils/Support/ed25519/sign.c
+    Utils/Support/ed25519/verify.c
 
     # Pipe subsystem: generic handshake registry + ProcessInspector core, plus
     # self-contained features that own their primitives.

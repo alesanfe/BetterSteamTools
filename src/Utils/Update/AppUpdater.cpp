@@ -1,5 +1,6 @@
 #include "AppUpdater.h"
 
+#include "ManifestSignature.h"
 #include "OpenSteamToolBuildInfo.h"
 #include "OSTPlatform/include/DynamicLibrary.h"
 #include "OSTPlatform/include/Hash.h"
@@ -14,6 +15,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,6 +76,35 @@ CheckResult Check()
     if (!version || !path || !sha || version->empty() || path->empty() || sha->empty()) {
         LOG_WARN("AppUpdater: latest.toml missing version/path/sha256");
         return r;
+    }
+
+    // SEC-002: the manifest's own sha256 is self-referential — a compromised mirror could
+    // serve both a fake DLL and its hash. The Ed25519 signature anchors trust in a public
+    // key compiled into this DLL. Unsigned manifests stay accepted during the rollout;
+    // anything that fails verification is treated exactly like an unavailable manifest.
+    {
+        static std::once_flag selfTestOnce;
+        std::call_once(selfTestOnce, [] { ManifestSignature::RunSharedVectorSelfTest(); });
+
+        ManifestSignature::Fields mf;
+        mf.schemaVersion = tbl["schemaVersion"].value<std::string>().value_or("");
+        mf.version       = *version;
+        mf.path          = *path;
+        mf.sha256        = *sha;
+        mf.keyId         = tbl["keyId"].value<std::string>().value_or("");
+        mf.generatedAt   = tbl["generatedAt"].value<std::string>().value_or("");
+        mf.expiresAt     = tbl["expiresAt"].value<std::string>().value_or("");
+        mf.signature     = tbl["signature"].value<std::string>().value_or("");
+
+        const auto sigStatus = ManifestSignature::Verify(mf);
+        if (sigStatus != ManifestSignature::Status::Valid &&
+            sigStatus != ManifestSignature::Status::Unsigned) {
+            LOG_WARN("AppUpdater: latest.toml rejected — signature {}",
+                     ManifestSignature::ToString(sigStatus));
+            return r;
+        }
+        if (sigStatus == ManifestSignature::Status::Valid)
+            LOG_INFO("AppUpdater: manifest signature OK (keyId={})", mf.keyId);
     }
 
     r.newVersion = *version;
