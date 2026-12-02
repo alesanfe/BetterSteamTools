@@ -112,6 +112,15 @@ namespace {
         try {
             auto tbl = toml::parse_file(configPath);
 
+            // REL-005: contract versioning. A higher schema_version means a newer
+            // tool wrote the file — unknown keys are ignored by design (we never
+            // rewrite it), so the only obligation is to surface the mismatch.
+            if (auto sv = tbl["schema_version"].value<int64_t>()) {
+                if (*sv > 1)
+                    LOG_WARN("Config: schema_version {} is newer than supported (1); "
+                             "unknown keys ignored", *sv);
+            }
+
             // [manifest]
             if (auto manifest = tbl["manifest"].as_table()) {
                 if (auto val = (*manifest)["url"].value<std::string>()) {
