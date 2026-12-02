@@ -1,0 +1,9 @@
+# clang-tidy configuration for OpenSteamTool (TEST-004, C++ side).
+# Run via Ninja+clang-cl build — the VS generator cannot host clang-tidy:
+#   cmake -S src -B build-lint -G Ninja -DCMAKE_CXX_COMPILER=clang-cl ^
+#       -DCMAKE_C_COMPILER=clang-cl -DOPENSTEAMTOOL_CLANG_TIDY=ON
+#   cmake --build build-lint
+Checks: 'clang-analyzer-*,bugprone-*,cert-*,concurrency-*,cppcoreguidelines-*,
+         misc-*,modernize-*,performance-*,portability-*,readability-*'
+WarningsAsErrors: ''
+HeaderFileExtensions: [h, hpp, hh]

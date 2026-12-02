@@ -94,10 +94,13 @@ int main()
 
     // Huge template doesn't crash and expands linearly.
     {
+        constexpr int kPlaceholderCount = 10000;
+        constexpr std::string_view kSha = "0123456789abcdef";
         std::string big;
-        for (int i = 0; i < 10000; ++i) big += "{sha256}/";
-        const std::string out = ExpandTemplate(big, "c", "p", "0123456789abcdef");
-        Check(out.size() == 10000 * (16 + 1), "expand: 10k placeholders");
+        for (int i = 0; i < kPlaceholderCount; ++i) big += "{sha256}/";
+        const std::string out = ExpandTemplate(big, "c", "p", kSha);
+        Check(out.size() == static_cast<size_t>(kPlaceholderCount) * (kSha.size() + 1),
+              "expand: 10k placeholders");
         Check(out.find("{sha256}") == std::string::npos, "expand: no placeholder survives");
     }
 
