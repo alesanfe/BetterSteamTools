@@ -10,10 +10,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -50,6 +53,14 @@ namespace LuaConfig{
     static std::unordered_map<AppId_t, uint32_t> g_depotRefCount;
     // mtime (unix epoch seconds) of each parsed .lua file, captured at ParseFile entry.
     static std::unordered_map<std::string, uint32_t> g_fileMtime;
+    // Millisecond write-time + size per parsed file — the pair CheckForExternalChanges
+    // compares against to detect edits a directory-watch event may have missed.
+    struct FileStamp {
+        int64_t writeTimeMs = 0;
+        uint64_t size = 0;
+        bool operator==(const FileStamp&) const = default;
+    };
+    static std::unordered_map<std::string, FileStamp> g_fileStamps;
     // Per-appId purchase time: max(mtime) across every file that currently contributes it.
     // Simple variant: never lowered on UnloadFile unless the refcount drops to zero.
     static std::unordered_map<AppId_t, uint32_t> g_purchaseTime;
@@ -767,6 +778,7 @@ namespace LuaConfig{
 
         g_fileParseSequence.erase(filePath);
         g_fileMtime.erase(filePath);
+        g_fileStamps.erase(filePath);
     }
 
     std::vector<AppId_t> TakePendingRemovals() {
@@ -799,6 +811,20 @@ namespace LuaConfig{
         return files;
     }
 
+    // Millisecond-resolution write time + size — what the watcher sweep diffs to catch
+    // changes the OS directory-watch events dropped (buffer overflow, coalescing).
+    static bool StatLuaFile(const std::string& filePath, FileStamp& out) {
+        std::error_code ec;
+        auto ftime = std::filesystem::last_write_time(filePath, ec);
+        if (ec) return false;
+        auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            ftime - decltype(ftime)::clock::now() + std::chrono::system_clock::now());
+        out.writeTimeMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            sctp.time_since_epoch()).count();
+        out.size = std::filesystem::file_size(filePath, ec);
+        return !ec;
+    }
+
     // ── single-file parser ──────────────────────────────────────
     void ParseFile(const std::string& filePath) {
         if (!Initialize()) return;
@@ -808,7 +834,17 @@ namespace LuaConfig{
         g_currentFile = filePath;
 
         std::filesystem::path path(filePath);
-        std::ifstream file(path);
+        // Atomic writers (the LuaTools GUI) replace the file via temp+move; the watcher
+        // can fire inside that window and see a transient not-found. Retry briefly so a
+        // mid-replace read doesn't unload a healthy config — if every attempt fails the
+        // periodic sweep re-detects the missing stamp and tries again later.
+        std::ifstream file;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            file.open(path);
+            if (file) break;
+            if (attempt < 4)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         if (!file) {
             LOG_WARN("ParseFile: failed to open {}", path.filename().string());
             g_currentFile.clear();
@@ -829,6 +865,11 @@ namespace LuaConfig{
                 mtime = static_cast<uint32_t>(std::chrono::system_clock::to_time_t(sctp));
             }
             g_fileMtime[filePath] = mtime;
+        }
+
+        {
+            FileStamp stamp;
+            if (StatLuaFile(filePath, stamp)) g_fileStamps[filePath] = stamp;
         }
 
         std::string chunk, line;
@@ -969,6 +1010,46 @@ namespace LuaConfig{
         if (clearPendingAdditions) {
             g_pendingAdditions.clear();
         }
+    }
+
+    // ── periodic stat-sweep (watcher fallback) ─────────────────
+    int CheckForExternalChanges(const std::vector<std::string>& directories) {
+        if (!Initialize()) return 0;
+
+        std::unordered_map<std::string, FileStamp> onDisk;
+        for (const auto& directory : directories) {
+            for (const auto& filePath : CollectLuaFiles(directory)) {
+                FileStamp stamp;
+                if (StatLuaFile(filePath, stamp)) onDisk[filePath] = stamp;
+            }
+        }
+
+        int changed = 0;
+
+        // Removed: tracked stamp but no file on disk. UnloadFile early-returns for
+        // files that contributed nothing, so erase the stamp directly to avoid
+        // re-detecting the same phantom every sweep.
+        std::vector<std::string> tracked;
+        tracked.reserve(g_fileStamps.size());
+        for (const auto& [filePath, _] : g_fileStamps) tracked.push_back(filePath);
+        for (const auto& filePath : tracked) {
+            if (!onDisk.contains(filePath)) {
+                UnloadFile(filePath);
+                g_fileStamps.erase(filePath);
+                ++changed;
+            }
+        }
+
+        // New or changed: stamp missing or different from what was parsed.
+        for (const auto& [filePath, stamp] : onDisk) {
+            auto it = g_fileStamps.find(filePath);
+            if (it == g_fileStamps.end() || it->second != stamp) {
+                ParseFile(filePath);
+                ++changed;
+            }
+        }
+
+        return changed;
     }
 
 }

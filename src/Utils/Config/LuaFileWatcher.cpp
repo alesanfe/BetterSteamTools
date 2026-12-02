@@ -165,10 +165,20 @@ void WatcherThread() {
         watch->IssueRead();
     };
 
+    // ~5 s cadence: stat-sweep for edits the OS watch events dropped (buffer
+    // overflow, coalescing, or a replace that landed between IssueRead calls).
+    int sweepTick = 0;
+
     while (g_running) {
         auto waitResult = OSTPlatform::DirectoryWatch::WaitAny(watchPtrs, 1000);
 
         if (!g_running) break;
+        if (++sweepTick >= 5) {
+            sweepTick = 0;
+            int resynced = LuaConfig::CheckForExternalChanges(g_watchDirs);
+            if (resynced > 0)
+                LOG_PACKAGE_INFO("Lua sweep re-synced {} file(s)", resynced);
+        }
         if (waitResult.status == OSTPlatform::DirectoryWatch::WaitStatus::Timeout) continue;
         if (waitResult.status != OSTPlatform::DirectoryWatch::WaitStatus::Signaled ||
             waitResult.index >= numDirs) {

@@ -37,6 +37,12 @@ namespace LuaConfig{
     void ParseDirectory(const std::string& directory);
     void ReloadDirectories(const std::vector<std::string>& directories, bool clearPendingAdditions = false);
 
+    // Stat-sweep fallback for the directory watcher: ReadDirectoryChangesW buffers can
+    // overflow and events can be coalesced, which would leave a stale parse forever.
+    // Compares (mtime,size) per .lua file and re-parses/unloads whatever drifted.
+    // Returns the number of files re-parsed or unloaded. Safe to call periodically.
+    int CheckForExternalChanges(const std::vector<std::string>& directories);
+
     // Merge the user-configured Lua directories with the built-in default, dropping any
     // entry that resolves to the same filesystem location (so a relative config entry
     // like "config/stplug-in" that equals the absolute default folder is not loaded
