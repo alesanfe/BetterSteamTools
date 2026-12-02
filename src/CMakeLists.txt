@@ -246,3 +246,39 @@ add_library(xinput1_4 SHARED
     xinput1_4/xinput1_4.cpp
     xinput1_4/xinput1_4.def
 )
+
+# ---------------------------------------------------------------------------
+# Host-side unit tests (TEST-002). Dependency-free: built without
+# OPENSTEAMTOOL_LOGGING_ENABLED so LOG_* compile to no-ops and the target
+# links only the sources under test. Enable with:
+#   cmake -S src -B build -DOPENSTEAMTOOL_BUILD_TESTS=ON
+#   cmake --build build --config Release --target manifest_signature_tests
+#   ctest --test-dir build -C Release --output-on-failure
+# ---------------------------------------------------------------------------
+option(OPENSTEAMTOOL_BUILD_TESTS "Build host-side unit tests" OFF)
+if(OPENSTEAMTOOL_BUILD_TESTS)
+    enable_testing()
+    add_executable(manifest_signature_tests
+        tests/manifest_signature_tests.cpp
+        Utils/Update/ManifestSignature.cpp
+        Utils/Support/ed25519/add_scalar.c
+        Utils/Support/ed25519/fe.c
+        Utils/Support/ed25519/ge.c
+        Utils/Support/ed25519/key_exchange.c
+        Utils/Support/ed25519/keypair.c
+        Utils/Support/ed25519/sc.c
+        Utils/Support/ed25519/seed.c
+        Utils/Support/ed25519/sha512.c
+        Utils/Support/ed25519/sign.c
+        Utils/Support/ed25519/verify.c
+    )
+    target_include_directories(manifest_signature_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_BINARY_DIR}/generated
+    )
+    set_target_properties(manifest_signature_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    add_test(NAME manifest_signature_tests COMMAND manifest_signature_tests)
+endif()
