@@ -19,6 +19,8 @@ namespace {
         std::vector<std::string> luaPaths;
         std::vector<std::string> remoteUrlTemplates;
         bool statsEnableApi = true;
+        std::string statsUrlTemplate;
+        std::string manifestArchiveUrl;
         bool updateEnabled = true;
         TicketPolicy ticketPolicy;
         DonateSettings donate;
@@ -57,6 +59,8 @@ namespace {
         luaPaths               = snapshot.luaPaths;
         remoteUrlTemplates     = snapshot.remoteUrlTemplates;
         statsEnableApi         = snapshot.statsEnableApi;
+        statsUrlTemplate       = snapshot.statsUrlTemplate;
+        manifestArchiveUrl     = snapshot.manifestArchiveUrl;
         updateEnabled          = snapshot.updateEnabled;
         ticketPolicy           = snapshot.ticketPolicy;
         donate                 = snapshot.donate;
@@ -121,6 +125,11 @@ namespace {
                     snapshot.manifestTimeouts.send = static_cast<uint32_t>(*val);
                 if (auto val = (*manifest)["timeout_recv_ms"].value<int64_t>())
                     snapshot.manifestTimeouts.recv = static_cast<uint32_t>(*val);
+                if (auto val = (*manifest)["archive_url"].value<std::string>()) {
+                    snapshot.manifestArchiveUrl = *val;
+                    while (!snapshot.manifestArchiveUrl.empty() && snapshot.manifestArchiveUrl.back() == '/')
+                        snapshot.manifestArchiveUrl.pop_back();
+                }
             }
 
             // [log]
@@ -162,6 +171,9 @@ namespace {
             if (auto stats = tbl["stats"].as_table()) {
                 if (auto val = (*stats)["enable_api"].value<bool>()) {
                     snapshot.statsEnableApi = *val;
+                }
+                if (auto val = (*stats)["url_template"].value<std::string>()) {
+                    snapshot.statsUrlTemplate = *val;
                 }
             }
 
@@ -307,6 +319,16 @@ namespace {
     bool GetStatsEnableApi() {
         std::lock_guard lock(g_mutex);
         return statsEnableApi;
+    }
+
+    std::string GetStatsUrlTemplate() {
+        std::lock_guard lock(g_mutex);
+        return statsUrlTemplate;
+    }
+
+    std::string GetManifestArchiveUrl() {
+        std::lock_guard lock(g_mutex);
+        return manifestArchiveUrl;
     }
 
     DonateSettings GetDonateSettings() {

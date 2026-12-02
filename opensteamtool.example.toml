@@ -56,6 +56,11 @@ timeout_connect_ms = 5000
 timeout_send_ms    = 10000
 timeout_recv_ms    = 10000
 
+# Base URL of the manifest binary archive used to fetch depot manifests by
+# depot:gid. Leave unset to use the built-in default (manifest.luastools.xyz).
+# Point it at a mirror/archive you control if the default ever goes away.
+# archive_url = "https://manifest.luastools.xyz"
+
 [donate]
 # Contribute manifest request codes for depots THIS account owns, so other users
 # can download those games. Codes are minted on demand from your signed-in Steam
@@ -82,6 +87,9 @@ enabled = true
 # SteamID when no Lua setStat(appid, "steamid") override exists.
 # Priority: setStat > stats API when enabled and valid > hardcoded preset SteamID.
 enable_api = true
+# Optional URL template for the stats lookup; must contain {appid}.
+# Leave unset to use the built-in default (https://stats.luastools.xyz/{appid}).
+# url_template = "https://stats.example.com/{appid}"
 
 [update]
 # Check for a newer BetterSteamTools build on startup. When a newer build is

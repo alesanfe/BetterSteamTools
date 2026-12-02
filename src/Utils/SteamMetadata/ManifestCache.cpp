@@ -24,10 +24,16 @@ namespace ManifestCache {
 
 namespace {
 
-    // Base URL of the OST manifest archive, behind Cloudflare. Baked in on
-    // purpose: it is infrastructure, not a user setting, so there is no config
-    // knob for it. Update this (and rebuild) if the archive ever moves.
-    constexpr const char* kArchiveBaseUrl = "https://manifest.luastools.xyz";
+    // Base URL of the OST manifest archive, behind Cloudflare. Overridable via
+    // [manifest] archive_url in opensteamtool.toml (mirrors/forks); empty config
+    // falls back to this built-in default.
+    constexpr const char* kDefaultArchiveBaseUrl = "https://manifest.luastools.xyz";
+
+    std::string ArchiveBaseUrl() {
+        std::string base = Config::GetManifestArchiveUrl();
+        if (base.empty()) base = kDefaultArchiveBaseUrl;
+        return base;
+    }
 
     // Real manifests reach ~19 MB; 64 MB leaves generous headroom while still
     // bounding what a hostile origin can make us buffer. Mirrors the server's
@@ -166,7 +172,7 @@ bool EnsureCached(AppId_t app, uint32_t depot, uint64_t gid,
     // Re-check after taking the slot: the other worker may have just finished.
     if (fs::exists(dest, ec)) return true;
 
-    const std::string url = std::format("{}/m/{}/{}", kArchiveBaseUrl, depot, gid);
+    const std::string url = std::format("{}/m/{}/{}", ArchiveBaseUrl(), depot, gid);
     const auto to = Config::GetManifestTimeouts();
     const uint32_t recvTo = recvTimeoutMs ? recvTimeoutMs : kRecvTimeoutMs;
     const auto resp = OSTPlatform::Http::Execute(

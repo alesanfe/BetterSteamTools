@@ -52,6 +52,8 @@ namespace Config {
     std::vector<std::string> GetRemoteUrlTemplates();
     CloudSettings GetCloudSettings();
     bool GetStatsEnableApi();
+    std::string GetStatsUrlTemplate();
+    std::string GetManifestArchiveUrl();
     bool GetUpdateEnabled();
     TicketPolicy GetTicketPolicy();
 
@@ -72,6 +74,8 @@ namespace Config {
     inline uint32_t manifestTimeoutConnect = 5000;
     inline uint32_t manifestTimeoutSend    = 10000;
     inline uint32_t manifestTimeoutRecv    = 10000;
+    // Base URL of the manifest binary archive (ManifestCache). Empty = built-in.
+    inline std::string manifestArchiveUrl;
 
     // [log]
     inline LogLevel logLevel = LogLevel::Debug;
@@ -87,6 +91,8 @@ namespace Config {
 
     // [stats]
     inline bool statsEnableApi = true;
+    // URL template for the stats API; must contain {appid}. Empty = built-in.
+    inline std::string statsUrlTemplate;
 
     // [update] - self-update check on startup (staged for next Steam launch).
     inline bool updateEnabled = true;
