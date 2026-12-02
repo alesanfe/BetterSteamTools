@@ -326,4 +326,22 @@ if(OPENSTEAMTOOL_BUILD_TESTS)
         CXX_STANDARD_REQUIRED ON
     )
     add_test(NAME lua_parse_tests COMMAND lua_parse_tests)
+
+    # TEST-002: PatternLoader parse core — signature strings, byte scan, TOML->map.
+    # Header-only (PatternCore.h) + toml++ include; no module/IO deps.
+    add_executable(pattern_parse_tests
+        tests/pattern_parse_tests.cpp
+        OSTPlatform/Numbers.cpp
+        OSTPlatform/Encoding.cpp
+    )
+    target_include_directories(pattern_parse_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/OSTPlatform
+        ${CMAKE_CURRENT_SOURCE_DIR}/../.deps/tomlplusplus-src/include
+    )
+    set_target_properties(pattern_parse_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    add_test(NAME pattern_parse_tests COMMAND pattern_parse_tests)
 endif()

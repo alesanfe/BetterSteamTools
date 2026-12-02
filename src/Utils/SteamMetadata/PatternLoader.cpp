@@ -1,4 +1,5 @@
 #include "PatternLoader.h"
+#include "PatternCore.h"
 #include "OSTPlatform/include/Memory.h"
 #include "OSTPlatform/include/Numbers.h"
 #include "Utils/Logging/Log.h"
@@ -23,15 +24,13 @@ static_assert(Fnv1aHash("BuildDepotDependency") == 0xC37F2D8Eu,
 
 namespace {
 
-// ---- per-function pattern record ----
-struct PatternEntry {
-    std::string name;
-    uintptr_t   rva = 0;   // 0 = not present in file
-    std::string sig;        // empty = not present in file
-};
-
-// key = Fnv1aHash(funcName)
-using PatternMap = std::unordered_map<uint32_t, PatternEntry>;
+// PatternEntry/PatternMap/ParseSig/ScanBytes/TableToPatternMap/ParsePatternString
+// live in PatternCore.h (TEST-002 decoupling) — pattern parsing is unit-testable
+// without a loaded module.
+using PatternCore::ParsePatternString;
+using PatternCore::ParseSig;
+using PatternCore::PatternEntry;
+using PatternCore::PatternMap;
 
 // module → its pattern map
 static std::unordered_map<OSTPlatform::DynamicLibrary::ModuleHandle, PatternMap> g_moduleMaps;
@@ -47,95 +46,13 @@ static std::vector<std::string> g_missingFunctions;
 
 // ---- byte-pattern scanner ----
 
-static bool ParseSig(const std::string& str,
-                     std::vector<uint8_t>& bytes,
-                     std::vector<uint8_t>& mask)
-{
-    bytes.clear();
-    mask.clear();
-    for (const char* p = str.c_str(); *p; ) {
-        if (*p == ' ' || *p == '\t' || *p == ',') { ++p; continue; }
-        if (p[0] == '?' && p[1] == '?') {
-            bytes.push_back(0); mask.push_back(0); p += 2; continue;
-        }
-        char hi = p[0], lo = p[1];
-        if (!hi || !lo) return false;
-        auto nib = [](char c) -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-            return -1;
-        };
-        int h = nib(hi), l = nib(lo);
-        if (h < 0 || l < 0) return false;
-        bytes.push_back(static_cast<uint8_t>((h << 4) | l));
-        mask.push_back(1);
-        p += 2;
-    }
-    return !bytes.empty();
-}
-
 static void* ScanModule(OSTPlatform::DynamicLibrary::ModuleHandle module,
                         const std::vector<uint8_t>& bytes,
                         const std::vector<uint8_t>& mask)
 {
     const auto image = OSTPlatform::Memory::GetModuleImage(module);
     if (!image) return nullptr;
-
-    auto* base = image->base;
-    size_t size = image->size;
-    size_t patLen = bytes.size();
-    if (size < patLen) return nullptr;
-
-    for (size_t i = 0; i <= size - patLen; ++i) {
-        bool found = true;
-        for (size_t j = 0; j < patLen; ++j) {
-            if (mask[j] && base[i + j] != bytes[j]) { found = false; break; }
-        }
-        if (found) return base + i;
-    }
-    return nullptr;
-}
-
-// ---- TOML pattern parser ----
-
-// Section keys are hex literals like "0x82428E37"; each section is a table
-// with optional `name`, `rva` (hex string), and `sig` (IDA-style bytes).
-static PatternMap TableToPatternMap(const toml::table& tbl)
-{
-    PatternMap map;
-    map.reserve(tbl.size());
-    for (auto& [rawKey, val] : tbl) {
-        if (!val.is_table()) continue;
-        auto& sub = *val.as_table();
-
-        const auto parsedKey = OSTPlatform::Numbers::ParseHexUInt32(std::string(rawKey));
-        if (!parsedKey) continue;
-        const uint32_t hashKey = *parsedKey;
-
-        PatternEntry entry;
-        if (auto v = sub["name"].value<std::string>()) entry.name = *v;
-        if (auto v = sub["rva"].value<std::string>()) {
-            if (const auto rva = OSTPlatform::Numbers::ParseHexUInt64(*v)) {
-                entry.rva = static_cast<uintptr_t>(*rva);
-            }
-        }
-        if (auto v = sub["sig"].value<std::string>()) entry.sig = *v;
-
-        map[hashKey] = std::move(entry);
-    }
-    return map;
-}
-
-static PatternMap ParsePatternString(std::string_view body,
-                                     std::string* outError = nullptr)
-{
-    try {
-        return TableToPatternMap(toml::parse(body));
-    } catch (const toml::parse_error& e) {
-        if (outError) *outError = e.description();
-        return {};
-    }
+    return PatternCore::ScanBytes(image->base, image->size, bytes, mask);
 }
 
 // ---- popup helpers (detached threads so we never block Steam) ----
