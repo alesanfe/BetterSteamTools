@@ -9,13 +9,16 @@
 namespace Mirror {
 
 namespace {
-    // Delivery mirror chain for the `updates` branch of madoiscool/BetterSteamTools.
-    // Independent hosts (not just CDN copies of one repo), tried in order until one
-    // returns HTTP 200. github-raw first for pointer freshness; jsDelivr and lua.tools
-    // cover regions where raw.githubusercontent is throttled/blocked.
+    // Delivery mirror chain for the `updates` branch of alesanfe/BetterSteamTools (our
+    // fork — the signed latest.toml and release DLLs are published there; upstream
+    // madoiscool is read-only for us). Independent hosts, tried in order until one
+    // returns HTTP 200. github-raw first for pointer freshness; jsDelivr covers
+    // regions where raw.githubusercontent is throttled/blocked; git.lua.tools is the
+    // opportunistic last resort (it may lag the fork or serve the unsigned upstream
+    // manifest — both fail safe: stale pointer or Unsigned status).
     constexpr const char* kBaseTemplates[] = {
-        "https://raw.githubusercontent.com/madoiscool/BetterSteamTools/updates/{path}",
-        "https://cdn.jsdelivr.net/gh/madoiscool/BetterSteamTools@updates/{path}",
+        "https://raw.githubusercontent.com/alesanfe/BetterSteamTools/updates/{path}",
+        "https://cdn.jsdelivr.net/gh/alesanfe/BetterSteamTools@updates/{path}",
         "https://git.lua.tools/luatools/BetterSteamTools/raw/branch/updates/{path}",
     };
 
