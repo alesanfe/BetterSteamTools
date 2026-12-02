@@ -1,6 +1,7 @@
 #ifndef LUACONFIG_H
 #define LUACONFIG_H
 
+#include "LuaWatchDirs.h"
 #include "Steam/Types.h"
 
 #include <cstdint>

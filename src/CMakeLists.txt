@@ -309,4 +309,21 @@ if(OPENSTEAMTOOL_BUILD_TESTS)
         CXX_STANDARD_REQUIRED ON
     )
     add_test(NAME remote_toml_template_tests COMMAND remote_toml_template_tests)
+
+    # TEST-002: numeric parsers (OSTPlatform::Numbers) + LuaConfig watch-dir merge —
+    # the decoupled parse seams of the Lua-facing config layer.
+    add_executable(lua_parse_tests
+        tests/lua_parse_tests.cpp
+        OSTPlatform/Numbers.cpp
+        OSTPlatform/Encoding.cpp
+    )
+    target_include_directories(lua_parse_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/OSTPlatform
+    )
+    set_target_properties(lua_parse_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    add_test(NAME lua_parse_tests COMMAND lua_parse_tests)
 endif()
