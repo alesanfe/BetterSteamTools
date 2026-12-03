@@ -24,8 +24,10 @@
     }
   },
   "clang_tidy": {
-    "warnings": 1,
-    "note": "UNRELIABLE \u2014 extraction under review (issue #3). Do not ratchet on this number yet.",
-    "ratchet": false
+    "warnings": 8492,
+    "method": "unique project-attributed warnings (file:line:col:check dedupe); system/third-party headers excluded",
+    "measured_run": "47118645910",
+    "ratchet": true,
+    "note": "ceiling \u2014 new code must not increase it. Lowering is always welcome; re-record lower baselines as debt is paid."
   }
 }

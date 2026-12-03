@@ -113,7 +113,6 @@ jobs:
   lint:
     name: Static analysis (STATIC-001)
     runs-on: windows-latest
-    continue-on-error: true  # ratchet: blocking once the baseline is recorded
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -153,10 +152,25 @@ jobs:
           foreach ($f in $files) {
             & $tidy -p build-lint "$f" 2>&1 | Out-File -FilePath lint.log -Append -Encoding utf8
           }
-          $warn = (Select-String -Path lint.log -Pattern 'warning:' -AllMatches).Count
-          $err = (Select-String -Path lint.log -Pattern 'error:' -AllMatches).Count
-          Write-Output "clang-tidy totals: $warn warnings, $err errors"
+          # Ratchet measurement: UNIQUE project-attributed warnings. Dedupe by the full
+          # normalized line — same file:line:col:check always yields identical text, and
+          # header warnings repeating per-TU collapse to one. Raw counts are informational
+          # only: system/third-party headers dominate them (~87%) and inflate with fan-out.
+          $raw = (Select-String -Path lint.log -Pattern 'warning:' -AllMatches).Count
+          $unique = Get-Content lint.log | Where-Object { $_ -match 'warning:' -and $_ -match 'BetterSteamTools[\/]src[\/]' } |
+                    ForEach-Object { $_ -replace '/', '' } | Sort-Object -Unique
+          $warn = ($unique | Measure-Object).Count
+          Write-Output "clang-tidy: $warn unique project warnings (raw total $raw)"
           "warnings=$warn" | Out-File -FilePath lint-count.txt
+          $baseline = Get-Content .quality-baselines.json -Raw | ConvertFrom-Json
+          $ceiling = [int]$baseline.clang_tidy.warnings
+          Write-Output "ratchet ceiling: $ceiling"
+          if ($warn -gt $ceiling) {
+            Write-Error "static debt increased: $warn > $ceiling baseline"
+            exit 1
+          }
+          Write-Output 'clang-tidy ratchet OK'
+
 
       - name: Upload lint report
         if: always()
