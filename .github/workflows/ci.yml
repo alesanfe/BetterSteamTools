@@ -72,3 +72,33 @@ jobs:
           name: OpenSteamTool-${{ matrix.config }}-pr${{ github.event.pull_request.number || github.run_number }}
           path: build/${{ matrix.config }}/
           retention-days: 7
+
+  lint:
+    name: Static analysis (STATIC-001)
+    runs-on: windows-latest
+    continue-on-error: true  # ratchet: blocking once the baseline is recorded
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure lint build (clang-cl + Ninja)
+        run: cmake -S src -B build-lint -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_C_COMPILER=clang-cl -DOPENSTEAMTOOL_CLANG_TIDY=ON
+
+      - name: Run clang-tidy build
+        shell: pwsh
+        run: |
+          cmake --build build-lint 2>&1 | Tee-Object -FilePath lint.log | Select-Object -Last 5
+          $warn = (Select-String -Path lint.log -Pattern 'warning:' -AllMatches).Count
+          $err = (Select-String -Path lint.log -Pattern 'error:' -AllMatches).Count
+          Write-Output "clang-tidy totals: $warn warnings, $err errors"
+          "warnings=$warn" | Out-File -FilePath lint-count.txt
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-tidy-report
+          path: |
+            lint.log
+            lint-count.txt
+          retention-days: 14
