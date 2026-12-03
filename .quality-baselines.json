@@ -1,0 +1,14 @@
+{
+  "recorded_at": "2026-12-03",
+  "ci_run": "47102623221",
+  "coverage": {
+    "line_rate_overall": 0.2013,
+    "note": "OpenCppCoverage over 4 test exes; denominator includes CRT headers. Ratchet: must not go DOWN.",
+    "ratchet_floor": 0.18
+  },
+  "clang_tidy": {
+    "warnings": 1,
+    "note": "UNRELIABLE \u2014 extraction under review (issue #3). Do not ratchet on this number yet.",
+    "ratchet": false
+  }
+}
