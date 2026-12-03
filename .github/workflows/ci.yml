@@ -82,7 +82,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Configure lint build (clang-cl + Ninja)
-        run: cmake -S src -B build-lint -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_C_COMPILER=clang-cl -DOPENSTEAMTOOL_CLANG_TIDY=ON
+        shell: pwsh
+        run: |
+          # Use the VS-bundled clang-cl — it is version-matched to the MSVC STL headers
+          # (raw clang-cl on PATH trips yvals_core static_asserts on STL version checks).
+          $cc = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter clang-cl.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match 'Llvm.x64' } | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $cc) { $cc = 'clang-cl' }
+          Write-Output "clang-cl: $cc"
+          cmake -S src -B build-lint -G Ninja "-DCMAKE_CXX_COMPILER=$cc" "-DCMAKE_C_COMPILER=$cc" -DOPENSTEAMTOOL_CLANG_TIDY=ON
 
       - name: Run clang-tidy build
         shell: pwsh
