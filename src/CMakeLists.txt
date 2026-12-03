@@ -139,6 +139,7 @@ add_library(OpenSteamTool SHARED
     Utils/Support/ed25519/sha512.c
     Utils/Support/ed25519/sign.c
     Utils/Support/ed25519/verify.c
+    Utils/Update/ProxyHeal.cpp
 
     # Pipe subsystem: generic handshake registry + ProcessInspector core, plus
     # self-contained features that own their primitives.
@@ -237,7 +238,27 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(dwmapi SHARED
     dwmapi/dwmapi.cpp
+    dwmapi/dwmapi.def
 )
+
+# Embed the freshly built dwmapi proxy into OpenSteamTool.dll as a byte array so
+# OST can self-heal a stale/broken on-disk dwmapi.dll (Utils/Update/ProxyHeal).
+# Per-config output (the proxy differs per Debug/Release), in the same generated/
+# dir already on OpenSteamTool's include path. DEPENDS dwmapi orders the build.
+set(_DWMAPI_BLOB "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>/dwmapi_blob.gen.h")
+add_custom_command(
+    OUTPUT "${_DWMAPI_BLOB}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>"
+    COMMAND ${CMAKE_COMMAND}
+        -DIN=$<TARGET_FILE:dwmapi>
+        -DOUT=${_DWMAPI_BLOB}
+        -DSYMBOL=kDwmapiProxy
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bin2Header.cmake"
+    DEPENDS dwmapi
+    COMMENT "Embedding dwmapi proxy into OpenSteamTool"
+    VERBATIM
+)
+target_sources(OpenSteamTool PRIVATE "${_DWMAPI_BLOB}")
 
 # ---------------------------------------------------------------------------
 # xinput1_4.dll hijack — secondary loader DLL placed alongside Steam.
