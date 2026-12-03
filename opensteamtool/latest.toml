@@ -1,3 +1,3 @@
-version = "v1.1.1-fork.1"
-path    = "opensteamtool/v1.1.1-fork.1/OpenSteamTool.dll"
-sha256  = "203106e6b722704747ea94e3ffd8dc31d9f3bec3f35562e92f5ba621dc3fce91"
+version = "v1.1.1-fork.2"
+path    = "opensteamtool/v1.1.1-fork.2/OpenSteamTool.dll"
+sha256  = "fb91c33ba153b2cc5b863312b0fc70fcf07692ab134bb96de566bb38fedf3466"
