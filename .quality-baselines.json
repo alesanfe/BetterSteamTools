@@ -24,10 +24,10 @@
     }
   },
   "clang_tidy": {
-    "warnings": 8492,
-    "method": "unique project-attributed warnings (file:line:col:check dedupe); system/third-party headers excluded",
-    "measured_run": "47118645910",
+    "warnings": 7820,
+    "method": "unique project-attributed warnings (file:line:col:check dedupe), curated config \u2014 trailing-return-type and avoid-pragma-once excluded as inverted-for-project",
+    "measured_run": "47153093166",
     "ratchet": true,
-    "note": "ceiling \u2014 new code must not increase it. Lowering is always welcome; re-record lower baselines as debt is paid."
+    "note": "ceiling \u2014 verified non-vacuous: regex fix validated locally against real lint.log. Recalibration history: 8492 pre-curation -> 8534 with REL-005 new code -> 7820 post-curation."
   }
 }
