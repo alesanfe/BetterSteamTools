@@ -114,12 +114,32 @@ jobs:
                 Where-Object { $_.FullName -match 'Llvm.x64' } | Select-Object -First 1 -ExpandProperty FullName
           if (-not $cc) { $cc = 'clang-cl' }
           Write-Output "clang-cl: $cc"
-          cmake -S src -B build-lint -G Ninja "-DCMAKE_CXX_COMPILER=$cc" "-DCMAKE_C_COMPILER=$cc" -DOPENSTEAMTOOL_CLANG_TIDY=ON
+          cmake -S src -B build-lint -G Ninja "-DCMAKE_CXX_COMPILER=$cc" "-DCMAKE_C_COMPILER=$cc" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
-      - name: Run clang-tidy build
+      - name: Build with clang-cl (compile compatibility check)
         shell: pwsh
         run: |
-          cmake --build build-lint 2>&1 | Tee-Object -FilePath lint.log | Select-Object -Last 5
+          cmake --build build-lint 2>&1 | Tee-Object -FilePath build-lint-compile.log | Select-Object -Last 3
+
+      - name: Run clang-tidy over project sources only
+        shell: pwsh
+        run: |
+          # Direct clang-tidy over compile_commands — NOT lint-during-compile. Third-party
+          # code under .deps is excluded (protobuf does not compile clean under clang-cl
+          # and is not our debt), and one bad TU cannot stop the rest of the analysis.
+          $cc = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter clang-cl.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match 'Llvm.x64' } | Select-Object -First 1 -ExpandProperty FullName
+          $tidy = if ($cc) { Join-Path (Split-Path $cc) 'clang-tidy.exe' } else { 'clang-tidy' }
+          if (-not (Test-Path $tidy)) { $tidy = 'clang-tidy' }
+          Write-Output "clang-tidy: $tidy"
+          $files = (Get-Content build-lint\compile_commands.json -Raw | ConvertFrom-Json) |
+                   Where-Object { $_.file -match '[/\\]src[/\\]' -and $_.file -notmatch '[/\\]\.deps[/\\]' } |
+                   ForEach-Object { $_.file } | Sort-Object -Unique
+          Write-Output "analyzing $($files.Count) project translation units"
+          Remove-Item lint.log -ErrorAction SilentlyContinue
+          foreach ($f in $files) {
+            & $tidy -p build-lint "$f" 2>&1 | Out-File -FilePath lint.log -Append -Encoding utf8
+          }
           $warn = (Select-String -Path lint.log -Pattern 'warning:' -AllMatches).Count
           $err = (Select-String -Path lint.log -Pattern 'error:' -AllMatches).Count
           Write-Output "clang-tidy totals: $warn warnings, $err errors"
