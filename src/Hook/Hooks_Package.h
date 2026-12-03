@@ -14,6 +14,11 @@ namespace Hooks_Package {
     // Mark package 0 as changed and trigger CClientAppManager_ProcessPendingLicenseUpdates.
     void NotifyLicenseChanged();
 
+    // True once the current license-retry window has expired without resolution — the signal
+    // for the GetOrAddAppData hook to apply its skip_flag fallback (issue #1 design:
+    // grace+retry first, layout-dependent write only as the loud last resort).
+    bool LicenseRetryBudgetExpired();
+
     // One entry of the license list Steam sends after logon. The access token is
     // required: GetPackageInfo will not return a PackageInfo without it.
     struct License {

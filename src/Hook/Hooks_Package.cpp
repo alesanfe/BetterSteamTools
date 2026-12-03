@@ -3,6 +3,10 @@
 #include "Hooks_SteamUI.h"
 #include "dllmain.h"
 #include "Utils/HookSupport/VehCommon.h"
+#include "OSTPlatform/include/Thread.h"
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <mutex>
 #include <string>
@@ -42,6 +46,54 @@ namespace {
             g_licenseRefreshPending = false;
     }
 
+    // ── License-retry driver (issue #1, docs/INJECTION-TIMING.md) ─────────────────────────
+    //
+    // ProcessPendingLicenseUpdates does not complete for injected ids whose appinfo is still
+    // a placeholder — in offline mode that resolution is asynchronous, so the FIRST trigger
+    // almost always lands too early. Null/unresolved here means "not yet", never "never":
+    // the correct pattern is bounded grace+retry, relying on the processing being idempotent
+    // (same invariant as the PendingAPICalls re-pend precedent). Only when the budget expires
+    // does the layout-dependent skip_flag fallback arm — as a loud last resort, not the default.
+    std::atomic<uint64_t> g_licenseRetryGen{0};
+    std::atomic<bool>     g_licenseRetryExpired{false};
+
+    constexpr auto kLicenseRetryInitial   = std::chrono::seconds(2);
+    constexpr auto kLicenseRetryMax       = std::chrono::seconds(30);
+    constexpr auto kLicenseRetryBudget    = std::chrono::minutes(2);
+
+    void LicenseRetryDriver(uint64_t gen) {
+        const auto deadline = std::chrono::steady_clock::now() + kLicenseRetryBudget;
+        auto delay = kLicenseRetryInitial;
+        while (std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(delay);
+            // A newer injection window started meanwhile — its own waiter owns the retry now.
+            if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) return;
+            if (MarkLicenseAsChangedAndProcessUpdates())
+                LOG_PACKAGE_DEBUG("LicenseRetryDriver: re-triggered license processing (gen={})", gen);
+            delay = std::min(delay * 2, kLicenseRetryMax);
+        }
+        if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) return;
+
+        // Budget expired. We cannot observe per-id completion from outside, so this does not
+        // distinguish "resolved long ago" from "never resolvable" — but the fallback only
+        // affects ids STILL unresolved when Steam consults them, which is exactly the blocked set.
+        g_licenseRetryExpired.store(true, std::memory_order_release);
+        LOG_PACKAGE_WARN(
+            "LicenseRetryDriver: retry budget ({}min) expired — some injected ids never resolved appinfo. "
+            "skip_flag fallback is now armed for those ids; if licenses still don't apply, "
+            "the Steam client layout may have changed (report with the client version)",
+            kLicenseRetryBudget.count());
+    }
+
+    void StartLicenseRetryWindow() {
+        const uint64_t gen = g_licenseRetryGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+        g_licenseRetryExpired.store(false, std::memory_order_release);
+        OSTPlatform::Thread::StartDetached([gen]() -> uint32_t {
+            LicenseRetryDriver(gen);
+            return 0;
+        });
+    }
+
     bool CUtlMemoryGrowWrap(CUtlVector<AppId_t>* pVec, int grow_size) {
         if (!oCUtlMemoryGrow) {
             LOG_PACKAGE_WARN("CUtlMemoryGrow: oCUtlMemoryGrow not ready, cannot grow");
@@ -74,6 +126,9 @@ namespace {
         g_licenseInitialized = true;
         g_licenseRefreshPending = true;
         TryProcessPendingLicenseRefresh();
+        // The first trigger lands seconds after injection — far too early for offline-mode
+        // appinfo resolution. The retry window keeps re-triggering idempotently in the background.
+        StartLicenseRetryWindow();
         return true;
     }
 
@@ -219,6 +274,10 @@ namespace {
 }
 
 namespace Hooks_Package {
+    bool LicenseRetryBudgetExpired() {
+        return g_licenseRetryExpired.load(std::memory_order_acquire);
+    }
+
 
     void OnLicenseList(std::vector<License> licenses) {
         g_pendingLicenses  = std::move(licenses);

@@ -1,7 +1,10 @@
 #include "Hooks_Misc.h"
+#include "Hooks_Package.h"
 #include "HookMacros.h"
 #include "Utils/HookSupport/VehCommon.h"
 #include "dllmain.h"
+#include <mutex>
+#include <unordered_set>
 
 namespace {
     // ── Resolve-only functions ─────────────────────────────────────
@@ -85,6 +88,12 @@ namespace {
                                     a8, a9, a10, a11);
     }
 
+    // Ids already loud-logged by the skip fallback — one warning each, not one per lookup.
+    // The hook can fire on any Steam thread, so the set is mutex-guarded; the lock is only
+    // ever taken after the retry budget expires, never on the hot path.
+    inline std::mutex g_skipLoggedMutex;
+    inline std::unordered_set<AppId_t> g_skipLogged;
+
     // CAppInfoCache::GetOrAddAppData
     // The injected package keeps Lua-provided ids in PackageInfo::AppIdVec.
     // Some of those ids can actually be depot ids, but we cannot trust the
@@ -98,10 +107,22 @@ namespace {
     HOOK_FUNC(GetOrAddAppData,CAppData*,void* pCache, AppId_t appId,bool bCreate)
     {
         CAppData* pData = oGetOrAddAppData(pCache, appId, bCreate);
-        // LOG_MISC_TRACE("GetOrAddAppData: appId={} bCreate={} -> pData={}", appId, bCreate, pData ? pData->DebugString() : "null");
-        // Tracked: alesanfe/BetterSteamTools#1 — robust replacement for the skip_flag workaround.
+        // alesanfe/BetterSteamTools#1 — skip_flag is the LAST RESORT now, not the default:
+        // it only arms after the license-retry window expires without resolution (see
+        // docs/INJECTION-TIMING.md). Until then the write never happens, so the common
+        // path carries zero layout-dependent risk. Ids that resolve in time never skip.
+        if (!Hooks_Package::LicenseRetryBudgetExpired())
+            return pData;
         if (LuaConfig::HasDepot(appId, false) && pData && !bCreate && pData->IsUnresolvedAppInfo()) {
-            LOG_MISC_DEBUG("GetOrAddAppData: Marking appId {} as skip_flag=true to bypass license update blocking", appId);
+            bool firstSkip;
+            {
+                std::lock_guard<std::mutex> lock(g_skipLoggedMutex);
+                firstSkip = g_skipLogged.insert(appId).second;
+            }
+            if (firstSkip) {
+                LOG_MISC_WARN("GetOrAddAppData: retry budget expired — marking appId {} skip_flag=true "
+                              "so Steam treats it as known-unknown and license processing can complete", appId);
+            }
             pData->bSkipFlag = true;
         }
         return pData;
@@ -120,7 +141,7 @@ namespace Hooks_Misc {
         HOOK_BEGIN();
         INSTALL_HOOK_C(BuildSpawnEnvBlock);
         INSTALL_HOOK_C(OptedInMask);
-        // INSTALL_HOOK_C(GetOrAddAppData);
+        INSTALL_HOOK_C(GetOrAddAppData);
         HOOK_END();
     }
 
@@ -128,7 +149,7 @@ namespace Hooks_Misc {
         UNHOOK_BEGIN();
         UNINSTALL_HOOK(BuildSpawnEnvBlock);
         UNINSTALL_HOOK(OptedInMask);
-        // UNINSTALL_HOOK(GetOrAddAppData);
+        UNINSTALL_HOOK(GetOrAddAppData);
         UNHOOK_END();
     }
 

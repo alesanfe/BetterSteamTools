@@ -37,6 +37,27 @@ The ZSteamTool-class replacement design, when someone implements it:
 4. Success-path invariant: once appinfo resolves, exactly one license update completes —
    retry must be idempotent (Steam's own redelivery is, per the PendingAPICalls precedent).
 
+## Implementation status (2026-12) — implemented, pending runtime verification
+
+Implemented as designed, with one deliberate deviation:
+
+- **Driver thread instead of hooking the entry point.** `LicenseRetryDriver`
+  (Hooks_Package.cpp) re-triggers `MarkLicenseAsChanged`+`ProcessPendingLicenseUpdates`
+  from a detached thread: backoff 2s→30s doubling, budget 2min, generation-counter
+  supersede (same debounce pattern as Hooks_Manifest). Hooking
+  `CClientAppManager_ProcessPendingLicenseUpdates` itself turned out unnecessary —
+  re-triggering is externally driven and idempotent, so a new hook would only add
+  surface. The appinfo getter hook is NOT the mechanism, satisfying the design's core point.
+- **skip_flag fallback armed, not default.** `GetOrAddAppData` is installed again, but the
+  layout-dependent write only happens after the budget expires — ids that resolve in time
+  (the common case) never touch it. First skip per id logs WARN loudly.
+- **No per-id completion detection** — impossible from outside; expiry is time-based.
+  Documented in the driver comment.
+- **Off-thread invocation risk acknowledged**: `ProcessPendingLicenseUpdates` now runs on
+  our detached thread, not a Steam thread. Steamclient internals are globally locked in
+  practice (the PendingAPICalls machinery already crosses threads), but this is exactly
+  what the manual protocol must validate.
+
 ## Verification constraint (honest)
 
 This cannot be compile-verified locally (no MSVC on the dev box) and cannot be runtime-tested
