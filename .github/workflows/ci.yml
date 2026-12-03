@@ -44,6 +44,27 @@ jobs:
       - name: Run tests (CI-001)
         run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
 
+      - name: Coverage baseline — Debug only (TEST-003)
+        if: matrix.config == 'Debug'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install opencppcoverage --no-progress -y --version 0.9.9.0 2>&1 | Select-Object -Last 1
+          Get-ChildItem build\Debug -Filter *_tests.exe -Recurse | ForEach-Object {
+            $name = $_.BaseName
+            OpenCppCoverage --cover_children --sources src --export_type cobertura:"cov-$name.xml" -- $_.FullName
+          }
+          Get-ChildItem cov-*.xml | ForEach-Object { Write-Output ($_.Name + ' generated') }
+
+      - name: Upload coverage
+        if: matrix.config == 'Debug'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-baseline
+          path: cov-*.xml
+          retention-days: 14
+
       - name: Upload artifacts
         if: success()
         uses: actions/upload-artifact@v4
