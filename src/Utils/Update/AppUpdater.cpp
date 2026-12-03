@@ -1,6 +1,7 @@
 #include "AppUpdater.h"
 
 #include "ManifestSignature.h"
+#include "VersionCompare.h"
 #include "OpenSteamToolBuildInfo.h"
 #include "OSTPlatform/include/DynamicLibrary.h"
 #include "OSTPlatform/include/Hash.h"
@@ -112,11 +113,26 @@ CheckResult Check()
     r.dllRelPath = *path;
     r.sha256     = *sha;
 
-    // latest.toml is authoritative for "newest"; build tags are not semver, so any
-    // difference from the running version means there is something new to stage.
     if (r.newVersion == r.oldVersion) {
         LOG_INFO("AppUpdater: up to date (version {})", r.oldVersion);
         return r;
+    }
+
+    // REL-005 anti-downgrade: the running version is the anchor — anything that is
+    // numerically older (or equal-but-differently-spelled) must not be staged, even
+    // if validly signed and unexpired; a replayed old manifest is thereby useless.
+    // Unparseable tags carry no ordering information — fall back to the legacy
+    // "any difference means update" behavior rather than guess.
+    if (const auto cmp = VersionCompare::Compare(r.newVersion, r.oldVersion)) {
+        if (*cmp < 0) {
+            LOG_WARN("AppUpdater: downgrade rejected ({} -> {})", r.oldVersion, r.newVersion);
+            return r;
+        }
+        if (*cmp == 0) {
+            LOG_INFO("AppUpdater: {} is numerically equal to running {}; skipping",
+                     r.newVersion, r.oldVersion);
+            return r;
+        }
     }
 
     LOG_INFO("AppUpdater: update available {} -> {}", r.oldVersion, r.newVersion);

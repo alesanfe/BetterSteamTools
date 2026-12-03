@@ -372,4 +372,17 @@ if(OPENSTEAMTOOL_BUILD_TESTS)
         CXX_STANDARD_REQUIRED ON
     )
     add_test(NAME pattern_parse_tests COMMAND pattern_parse_tests)
+
+    # REL-005: anti-downgrade version comparison — header-only (VersionCompare.h).
+    add_executable(updater_version_tests
+        tests/updater_version_tests.cpp
+    )
+    target_include_directories(updater_version_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    set_target_properties(updater_version_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    add_test(NAME updater_version_tests COMMAND updater_version_tests)
 endif()
