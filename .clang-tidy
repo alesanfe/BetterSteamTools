@@ -4,6 +4,13 @@
 #       -DCMAKE_C_COMPILER=clang-cl -DOPENSTEAMTOOL_CLANG_TIDY=ON
 #   cmake --build build-lint
 Checks: 'clang-analyzer-*,bugprone-*,cert-*,concurrency-*,cppcoreguidelines-*,
-         misc-*,modernize-*,performance-*,portability-*,readability-*'
+         misc-*,modernize-*,performance-*,portability-*,readability-*,
+         -modernize-use-trailing-return-type,
+         -portability-avoid-pragma-once'
+# Curated exclusions (documented 2026-12-03, STATIC-001):
+#   modernize-use-trailing-return-type — 3.5k hits; the project never followed
+#     this convention and does not intend to. Pure noise here.
+#   portability-avoid-pragma-once — inverted for this project: #pragma once IS
+#     the established project standard across every header.
 WarningsAsErrors: ''
 HeaderFileExtensions: [h, hpp, hh]

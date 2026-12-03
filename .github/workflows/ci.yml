@@ -157,7 +157,7 @@ jobs:
           # header warnings repeating per-TU collapse to one. Raw counts are informational
           # only: system/third-party headers dominate them (~87%) and inflate with fan-out.
           $raw = (Select-String -Path lint.log -Pattern 'warning:' -AllMatches).Count
-          $unique = Get-Content lint.log | Where-Object { $_ -match 'warning:' -and $_ -match 'BetterSteamTools[\/]src[\/]' } |
+          $unique = Get-Content lint.log | Where-Object { $_ -match 'warning:' -and $_ -match 'BetterSteamTools[/\\]src[/\\]' } |
                     ForEach-Object { $_ -replace '/', '' } | Sort-Object -Unique
           $warn = ($unique | Measure-Object).Count
           Write-Output "clang-tidy: $warn unique project warnings (raw total $raw)"
