@@ -1,0 +1,48 @@
+# AGENTS.md — operational knowledge for agent sessions
+
+## Machine constraints (this dev box)
+- **No local MSVC/clang toolchain** — C++ cannot be compiled locally. All compile
+  verification happens in CI. Write code carefully and expect the CI compiler to be
+  the first real check.
+- Python 3 with `nacl` (PyNaCl) and `cryptography` available locally.
+- `gh` CLI authenticated as `alesanfe`; git pushes need the token-in-URL form:
+  `git push "https://x-access-token:$(gh auth token)@github.com/alesanfe/BetterSteamTools.git" main`
+
+## Remotes
+- `origin` = madoiscool/BetterSteamTools (upstream, read-only for us)
+- `fork`  = alesanfe/BetterSteamTools — all work lands here on `main`
+
+## CI quirks — read before debugging "CI didn't run"
+- **Push events do NOT trigger workflows** on this fork (issue #2 — unresolved,
+  hypotheses exhausted: token has workflow scope, YAML valid, triggers correct).
+  Always `gh workflow run ci.yml --repo alesanfe/BetterSteamTools` after pushing.
+- Dispatching a new run CANCELS any in-progress run of the same workflow
+  (concurrency cancel-in-progress — intended, CI-004).
+- Runs take 5-25 min; Static analysis (sequential clang-tidy) is the long leg.
+- Secrets: `RELEASE_PAT` exists (broad personal token — rotation to fine-grained
+  pending, REL-007). `MANIFEST_SIGNING_KEY` does NOT exist yet — release falls back
+  to unsigned manifest with a warning until it does (issue #4).
+
+## Quality system (as of 2026-12-03)
+- `.quality-baselines.json` — per-suite coverage floors (measured minus 2pt margin).
+  The ratchet gate compares like-for-like; do not "fix" denominators without
+  re-recording baselines in the same commit.
+- Coverage XMLs include CRT/system headers in the denominator — known noise,
+  stable over time, acceptable for a ratchet.
+- clang-tidy: `CMAKE_CXX_CLANG_TIDY` must be set BEFORE any add_library or it
+  silently applies only to later targets (issue #3 root cause — fixed).
+  CI analyzes only `src/` TUs via compile_commands; `.deps` third-party excluded.
+- Release reproducibility: `/Brepro` — artifact-vs-zip hashes verified bit-exact
+  for v1.1.1-fork.2. Note this proves packaging integrity of ONE build; true
+  independent-rebuild reproducibility has not been tested.
+
+## Verification loop for code changes
+1. push → 2. `gh workflow run ci.yml` → 3. wait 5-25 min →
+4. `gh run view <id> --json jobs` → 5. artifacts: coverage-baseline, clang-tidy-report
+
+## Update channel anatomy
+- `updates` orphan branch holds `opensteamtool/latest.toml` (pointer) + versioned DLLs
+- Mirror chain: raw.githubusercontent → jsDelivr → lua.tools (Mirror.cpp)
+- latest.toml is mutable → jsDelivr cache purge step exists in main.yml
+- Manifest signing: scripts/sign-manifest.py — verify mode tests against shared
+  vectors at LuaTools repo `contracts/examples/manifest-signatures.json`
