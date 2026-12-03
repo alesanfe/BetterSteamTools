@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(OpenSteamTool VERSION 1.0.0 LANGUAGES C CXX)
 
+# PORT-002: reproducible builds — /Brepro strips PE timestamps/non-deterministic
+# linker output so identical sources produce identical hashes (verifiable releases).
+if(MSVC)
+    add_link_options(/Brepro)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
