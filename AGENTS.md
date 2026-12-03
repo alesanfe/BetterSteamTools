@@ -46,3 +46,20 @@
 - latest.toml is mutable → jsDelivr cache purge step exists in main.yml
 - Manifest signing: scripts/sign-manifest.py — verify mode tests against shared
   vectors at LuaTools repo `contracts/examples/manifest-signatures.json`
+
+## Hook-adaptation commit discipline (convention, adopted from ZSteamTool's model)
+Steam client updates WILL break hook signatures eventually. ZSteamTool survives this
+by treating every adaptation as auditable history; we adopt the same convention:
+- Every commit that re-adapts a hook/signature to a new Steam client build MUST say
+  in its body: which component (steamclient/steamui/steam.exe), which signature or
+  pattern changed, the evidence (old vs new bytes/disassembly reference), and the
+  Steam client version it was adapted against.
+- Signature-table updates record the client DLL SHA-256 they apply to — same model
+  as our update-channel manifest hashes.
+- A hook that cannot be located at runtime must fail loudly in logs, never silently
+  no-op (silent no-ops masquerade as "feature broken" weeks later).
+- When queueing/batching work against Steam-internal tables (appinfo, license updates),
+  never discard entries on a null lookup — Steam builds those tables asynchronously
+  after injection. Grace-period + bounded retry is the correct pattern; dropping is
+  a data-loss bug (ZSteamTool v1.2.x timing issue: 160 queued ids discarded when
+  injected at t+5s before steamui built CSteamApp). See docs/INJECTION-TIMING.md.
