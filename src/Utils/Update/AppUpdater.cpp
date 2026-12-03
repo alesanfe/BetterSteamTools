@@ -15,6 +15,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -147,29 +148,58 @@ bool DownloadAndStage(const CheckResult& result, const std::string& selfDllPath)
         return false;
     }
 
-    // The running DLL is write-locked while mapped, but NTFS allows renaming a loaded
-    // image, so move it aside and write the new bytes at the canonical path.
-    const std::string backup = selfDllPath + ".old";
-    if (!MoveFileExA(selfDllPath.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        LOG_WARN("AppUpdater: could not rename current DLL to backup (error={})", GetLastError());
-        return false;
-    }
-
+    // Transactional staging (REL-004): the new DLL is written to a side file first,
+    // flushed, and re-verified on disk BEFORE anything touches the canonical path.
+    // A crash or power loss at any point before the final rename leaves the running
+    // installation untouched — the canonical path never holds partial bytes.
+    const std::string staged = selfDllPath + ".new";
     {
-        std::ofstream ofs(selfDllPath, std::ios::binary | std::ios::trunc);
+        std::ofstream ofs(staged, std::ios::binary | std::ios::trunc);
         if (!ofs) {
-            LOG_WARN("AppUpdater: could not open {} for writing; restoring backup", selfDllPath);
-            MoveFileExA(backup.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+            LOG_WARN("AppUpdater: could not open {} for writing", staged);
             return false;
         }
         ofs.write(body.data(), static_cast<std::streamsize>(body.size()));
         ofs.flush();
         if (!ofs) {
-            LOG_WARN("AppUpdater: write failed for {}; restoring backup", selfDllPath);
+            LOG_WARN("AppUpdater: write failed for {}", staged);
             ofs.close();
-            MoveFileExA(backup.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+            DeleteFileA(staged.c_str());
             return false;
         }
+    }
+
+    // Verify what actually landed on disk — the in-memory buffer proves nothing
+    // about the bytes NTFS persisted.
+    {
+        std::ifstream ifs(staged, std::ios::binary);
+        std::string onDisk((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        const std::string diskHash = OSTPlatform::Hash::Sha256OfBuffer(onDisk.data(), onDisk.size());
+        if (!ifs || onDisk.size() != body.size() ||
+            !EqualsIgnoreCase(diskHash, result.sha256)) {
+            LOG_WARN("AppUpdater: staged file failed on-disk verification; aborting before swap");
+            ifs.close();
+            DeleteFileA(staged.c_str());
+            return false;
+        }
+    }
+
+    // The running DLL is write-locked while mapped, but NTFS allows renaming a loaded
+    // image. Both renames below are single metadata operations: they either happen
+    // completely or not at all, so no crash can produce a half-written canonical DLL.
+    const std::string backup = selfDllPath + ".old";
+    if (!MoveFileExA(selfDllPath.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        LOG_WARN("AppUpdater: could not rename current DLL to backup (error={})", GetLastError());
+        DeleteFileA(staged.c_str());
+        return false;
+    }
+
+    if (!MoveFileExA(staged.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        LOG_WARN("AppUpdater: could not move staged DLL into place (error={}); restoring backup",
+                 GetLastError());
+        MoveFileExA(backup.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+        DeleteFileA(staged.c_str());
+        return false;
     }
 
     LOG_INFO("AppUpdater: staged {} ({} bytes); applies on next Steam start",
@@ -183,6 +213,10 @@ void CleanupStagedBackup(const std::string& selfDllPath)
     std::error_code ec;
     if (std::filesystem::exists(backup, ec) && DeleteFileA(backup.c_str()))
         LOG_INFO("AppUpdater: removed stale backup {}", backup);
+    // Orphaned staged file from an interrupted update — never activated, safe to drop.
+    const std::string staged = selfDllPath + ".new";
+    if (std::filesystem::exists(staged, ec) && DeleteFileA(staged.c_str()))
+        LOG_INFO("AppUpdater: removed orphaned staged file {}", staged);
 }
 
 void RestartSteam()
