@@ -82,8 +82,8 @@ CheckResult Check()
 
     // SEC-002: the manifest's own sha256 is self-referential — a compromised mirror could
     // serve both a fake DLL and its hash. The Ed25519 signature anchors trust in a public
-    // key compiled into this DLL. Unsigned manifests stay accepted during the rollout;
-    // anything that fails verification is treated exactly like an unavailable manifest.
+    // key compiled into this DLL. Signing is live in the release pipeline since
+    // v1.1.1-fork.3 — unsigned manifests are now rejected exactly like invalid ones.
     {
         static std::once_flag selfTestOnce;
         std::call_once(selfTestOnce, [] { ManifestSignature::RunSharedVectorSelfTest(); });
@@ -99,8 +99,7 @@ CheckResult Check()
         mf.signature     = tbl["signature"].value<std::string>().value_or("");
 
         const auto sigStatus = ManifestSignature::Verify(mf);
-        if (sigStatus != ManifestSignature::Status::Valid &&
-            sigStatus != ManifestSignature::Status::Unsigned) {
+        if (sigStatus != ManifestSignature::Status::Valid) {
             LOG_WARN("AppUpdater: latest.toml rejected — signature {}",
                      ManifestSignature::ToString(sigStatus));
             return r;
