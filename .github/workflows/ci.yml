@@ -13,6 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  signer-vectors:
+    name: Manifest signer vectors
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet pynacl
+      - name: Verify signer against shared vectors
+        run: python scripts/sign-manifest.py verify contracts/examples/manifest-signatures.json
+
   build:
     name: Build (${{ matrix.config }})
     runs-on: windows-latest

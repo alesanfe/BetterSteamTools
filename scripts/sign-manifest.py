@@ -37,14 +37,16 @@ def canonical_payload(fields: dict) -> bytes:
     return ("\n".join(parts) + "\n").encode("utf-8")
 
 
+def _iso(t) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+
+
 def iso_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + \
-        f"{datetime.now(timezone.utc).microsecond // 1000:03d}Z"
+    return _iso(datetime.now(timezone.utc))
 
 
 def iso_in(days: int) -> str:
-    t = datetime.now(timezone.utc) + timedelta(days=days)
-    return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
+    return _iso(datetime.now(timezone.utc) + timedelta(days=days))
 
 
 def status_of(fields: dict, public_key_b64: str, signature_b64: str) -> str:
