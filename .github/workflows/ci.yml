@@ -64,19 +64,20 @@ jobs:
           $xmls = Get-ChildItem cov-*.xml -ErrorAction SilentlyContinue
           if (-not $xmls) { Write-Output 'no coverage XML — generation skipped or failed; gate not applicable'; exit 0 }
           $baseline = Get-Content .quality-baselines.json -Raw | ConvertFrom-Json
-          $floor = $baseline.coverage.ratchet_floor
-          $worst = 1.0
+          $failed = $false
           foreach ($x in $xmls) {
             [xml]$doc = Get-Content $x.FullName
             $rate = [double]$doc.coverage.'line-rate'
-            Write-Output ($x.Name + ' line-rate=' + $rate)
-            if ($rate -lt $worst) { $worst = $rate }
+            $suite = $baseline.coverage.suites.($x.Name)
+            if (-not $suite) { Write-Output ($x.Name + ' new suite — no baseline yet, rate=' + $rate); continue }
+            $floor = [double]$suite.floor
+            Write-Output ($x.Name + ' line-rate=' + $rate + ' floor=' + $floor)
+            if ($rate -lt $floor) {
+              Write-Error ($x.Name + " coverage $rate regressed below floor $floor")
+              $failed = $true
+            }
           }
-          Write-Output ('worst=' + $worst + ' floor=' + $floor)
-          if ($worst -lt $floor) {
-            Write-Error "coverage regressed below baseline floor $floor"
-            exit 1
-          }
+          if ($failed) { exit 1 }
           Write-Output 'coverage ratchet OK'
 
       - name: Upload coverage

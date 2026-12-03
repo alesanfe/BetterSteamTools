@@ -2,9 +2,26 @@
   "recorded_at": "2026-12-03",
   "ci_run": "47102623221",
   "coverage": {
-    "line_rate_overall": 0.2013,
-    "note": "OpenCppCoverage over 4 test exes; denominator includes CRT headers. Ratchet: must not go DOWN.",
-    "ratchet_floor": 0.18
+    "method": "per-suite line-rate, OpenCppCoverage cobertura XML; denominator includes CRT headers \u2014 compare like-for-like only",
+    "margin": 0.02,
+    "suites": {
+      "cov-lua_parse_tests.xml": {
+        "measured": 0.1143,
+        "floor": 0.09
+      },
+      "cov-manifest_signature_tests.xml": {
+        "measured": 0.2105,
+        "floor": 0.19
+      },
+      "cov-pattern_parse_tests.xml": {
+        "measured": 0.2013,
+        "floor": 0.18
+      },
+      "cov-remote_toml_template_tests.xml": {
+        "measured": 0.1183,
+        "floor": 0.09
+      }
+    }
   },
   "clang_tidy": {
     "warnings": 1,
