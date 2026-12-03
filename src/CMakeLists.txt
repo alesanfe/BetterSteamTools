@@ -145,6 +145,7 @@ add_library(OpenSteamTool SHARED
     Utils/Tokeer/TokeerBridge.cpp
     Utils/Tokeer/TokeerUri.cpp
     Utils/Update/AppUpdater.cpp
+    Utils/Update/BootWatchdog.cpp
     Utils/Update/ManifestSignature.cpp
 
     # Ed25519 (orlp/ed25519, public domain) — manifest signature verification (SEC-002)

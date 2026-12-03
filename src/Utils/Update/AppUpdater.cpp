@@ -223,18 +223,6 @@ bool DownloadAndStage(const CheckResult& result, const std::string& selfDllPath)
     return true;
 }
 
-void CleanupStagedBackup(const std::string& selfDllPath)
-{
-    const std::string backup = selfDllPath + ".old";
-    std::error_code ec;
-    if (std::filesystem::exists(backup, ec) && DeleteFileA(backup.c_str()))
-        LOG_INFO("AppUpdater: removed stale backup {}", backup);
-    // Orphaned staged file from an interrupted update — never activated, safe to drop.
-    const std::string staged = selfDllPath + ".new";
-    if (std::filesystem::exists(staged, ec) && DeleteFileA(staged.c_str()))
-        LOG_INFO("AppUpdater: removed orphaned staged file {}", staged);
-}
-
 void RestartSteam()
 {
     const std::filesystem::path steamExe = OSTPlatform::DynamicLibrary::GetMainExecutablePath();

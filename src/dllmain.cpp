@@ -12,6 +12,7 @@
 #include "Utils/Update/ProxyHeal.h"
 #ifdef OST_ENABLE_UPDATER
 #include "Utils/Update/AppUpdater.h"
+#include "Utils/Update/BootWatchdog.h"
 #endif
 #include "OSTPlatform/include/Dialog.h"
 #include "OSTPlatform/include/DynamicLibrary.h"
@@ -146,8 +147,28 @@ static uint32_t InitThread(OSTPlatform::DynamicLibrary::ModuleHandle selfModule)
     Log::Init(selfModule);
     LOG_INFO("OpenSteamTool init thread started");
 
+    // REL-008 boot watchdog — the first work on this thread, before anything risky.
+    // Anchored on this module's own location so it never depends on init order.
+    std::string selfDll;
+    {
+        const auto selfDirW = OSTPlatform::DynamicLibrary::GetModuleDirectory(selfModule);
+        const std::string selfDir = OSTPlatform::Encoding::WideToUtf8(selfDirW.wstring());
+        if (!selfDir.empty())
+            selfDll = selfDir + "\\OpenSteamTool.dll";
+    }
+    if (selfDll.empty()) {
+        LOG_WARN("BootWatchdog: module path unknown — crash detection disabled");
+    } else {
+        BootWatchdog::RollbackIfPreviousInitCrashed(selfDll);
+        BootWatchdog::MarkInitPending(selfDll);
+    }
+
     if (!InitializeSteamComponents(selfModule)) {
         LOG_ERROR("InitializeSteamComponents failed");
+        // A clean failure is not a crash: clear the marker so next boot does not
+        // roll back spuriously. The backup is preserved either way.
+        if (!selfDll.empty())
+            BootWatchdog::ClearInitPending(selfDll);
         // Release the SteamUI LoadModuleWithPath waiters; nothing else will.
         g_HooksInstalled.store(true, std::memory_order_release);
         return 1;
@@ -216,8 +237,10 @@ static uint32_t InitThread(OSTPlatform::DynamicLibrary::ModuleHandle selfModule)
 #ifdef OST_ENABLE_UPDATER
     if (Config::GetUpdateEnabled()) {
         OSTPlatform::Thread::StartDetached([] () -> uint32_t {
+            // NOTE: no backup cleanup here — BootWatchdog::CommitInitComplete owns the
+            // commit point. Deleting .old before init completes would destroy the
+            // rollback window the watchdog depends on (issue #5).
             const std::string self = std::string(SteamInstallPath) + "\\OpenSteamTool.dll";
-            AppUpdater::CleanupStagedBackup(self);
 
             const AppUpdater::CheckResult upd = AppUpdater::Check();
             if (!upd.updateAvailable) return 0;
@@ -236,6 +259,11 @@ static uint32_t InitThread(OSTPlatform::DynamicLibrary::ModuleHandle selfModule)
 #endif
 
     g_HooksInstalled.store(true, std::memory_order_release);
+    // Commit point of the transactional update: init completed, the running DLL is
+    // proven good. Consumes the crash marker, the backup and any stray staged files —
+    // backups must survive until here and never be deleted earlier.
+    if (!selfDll.empty())
+        BootWatchdog::CommitInitComplete(selfDll);
     LOG_INFO("OpenSteamTool init complete ({})",
              g_IsDiversionActive.load(std::memory_order_acquire)
                  ? "Diversion active"

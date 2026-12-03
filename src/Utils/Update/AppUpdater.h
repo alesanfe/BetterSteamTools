@@ -23,10 +23,6 @@ namespace AppUpdater {
     // next Steam start. Returns false (leaving the live DLL untouched) on any failure.
     bool DownloadAndStage(const CheckResult& result, const std::string& selfDllPath);
 
-    // Best-effort removal of a "<name>.old" left by a previous staged update. Succeeds
-    // only once the old image is no longer loaded (i.e. after a restart), so it is safe
-    // to call unconditionally on startup.
-    void CleanupStagedBackup(const std::string& selfDllPath);
 
     // Launch a detached, hidden helper that gracefully restarts Steam so a staged
     // update takes effect immediately. No-op-safe: if the helper can't launch, the
