@@ -30,6 +30,8 @@ jobs:
       # lua.tools). Pushes to this same repo with the built-in GITHUB_TOKEN.
       - name: Publish update to updates branch
         shell: pwsh
+        env:
+          MANIFEST_SIGNING_KEY: ${{ secrets.MANIFEST_SIGNING_KEY }}
         run: |
           $ErrorActionPreference = 'Continue'
           $ver  = "${{ github.event.inputs.version }}"
@@ -50,12 +52,24 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item ".\build\Release\OpenSteamTool.dll" "$dir/OpenSteamTool.dll" -Force
           [IO.File]::WriteAllText((Resolve-Path $dir).Path + "/OpenSteamTool.dll.sha256", $hash)
-          $lines = @(
-            "version = `"$ver`""
-            "path    = `"opensteamtool/$ver/OpenSteamTool.dll`""
-            "sha256  = `"$hash`""
-          )
-          Set-Content -Path "pub/opensteamtool/latest.toml" -Value $lines -Encoding ascii
+          if ($env:MANIFEST_SIGNING_KEY) {
+            # SEC-002: sign the manifest — schemaVersion/keyId/generatedAt/expiresAt/signature.
+            # Canonicalization verified byte-exact against the shared LuaTools vectors.
+            pip install --quiet pynacl
+            python scripts/sign-manifest.py sign --version "$ver" `
+              --path "opensteamtool/$ver/OpenSteamTool.dll" --sha256 "$hash" `
+              --out "pub/opensteamtool/latest.toml"
+            if ($LASTEXITCODE -ne 0) { throw "manifest signing failed" }
+            Write-Output "latest.toml SIGNED (keyId=bst-manifest-2026-12)"
+          } else {
+            Write-Warning "MANIFEST_SIGNING_KEY absent — publishing UNSIGNED manifest (issue #4)"
+            $lines = @(
+              "version = `"$ver`""
+              "path    = `"opensteamtool/$ver/OpenSteamTool.dll`""
+              "sha256  = `"$hash`""
+            )
+            Set-Content -Path "pub/opensteamtool/latest.toml" -Value $lines -Encoding ascii
+          }
 
           Push-Location pub
           git add -A
