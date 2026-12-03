@@ -63,3 +63,17 @@ by treating every adaptation as auditable history; we adopt the same convention:
   after injection. Grace-period + bounded retry is the correct pattern; dropping is
   a data-loss bug (ZSteamTool v1.2.x timing issue: 160 queued ids discarded when
   injected at t+5s before steamui built CSteamApp). See docs/INJECTION-TIMING.md.
+
+## Handoff state (2026-12-03 late)
+
+Run 47168194050 in flight — validates: (1) fuzz_pattern_parser first-ever compile+run
+(OPENSTEAMTOOL_BUILD_FUZZ, clang-cl -fsanitize=fuzzer,address — syntax UNVERIFIED, expect
+possible link/flag failures; job is continue-on-error informative), (2) ratchet re-measure
+after own-warning fixes in BootWatchdog + misc-include-cleaner.IgnoreHeaders for the Win32
+umbrella (option semantics unverified — if warnings still >7820, either the IgnoreHeaders
+key is wrong or remaining hits need NOLINT; check the lint log for exact lines),
+(3) strict-signing updater compiling. If green: consider ratcheting baseline DOWN to the
+new lower number (paydown is welcome). SEC-002 signing CLOSED (fork.3 published signed,
+verified Valid). REL-004/005/008 implemented+compile-verified. User pending: REL-007
+fine-grained PAT rotation (docs/rotate-release-pat.md, 2 min). Next big item: SEC-030
+single-JSON-serialization refactor — deserves a dedicated session.
