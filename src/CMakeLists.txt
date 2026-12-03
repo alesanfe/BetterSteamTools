@@ -409,5 +409,24 @@ if(OPENSTEAMTOOL_BUILD_FUZZ)
         CXX_STANDARD_REQUIRED ON
     )
     target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
-    target_link_options(fuzz_pattern_parser PRIVATE /INFERASANLIBS)
+    execute_process(
+        COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
+        OUTPUT_VARIABLE fuzz_resource_dir
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    find_library(fuzz_runtime NAMES clang_rt.fuzzer-x86_64
+        PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
+    find_library(fuzz_asan_runtime NAMES clang_rt.asan_dynamic-x86_64
+        PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
+    find_library(fuzz_asan_thunk NAMES clang_rt.asan_dynamic_runtime_thunk-x86_64
+        PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
+    target_link_libraries(fuzz_pattern_parser PRIVATE
+        "${fuzz_runtime}" "${fuzz_asan_runtime}" "${fuzz_asan_thunk}")
+    target_link_options(fuzz_pattern_parser PRIVATE
+        "/WHOLEARCHIVE:${fuzz_asan_thunk}" /INCREMENTAL:NO)
+    add_custom_command(TARGET fuzz_pattern_parser POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${fuzz_resource_dir}/lib/windows/clang_rt.asan_dynamic-x86_64.dll"
+            "$<TARGET_FILE_DIR:fuzz_pattern_parser>")
 endif()
