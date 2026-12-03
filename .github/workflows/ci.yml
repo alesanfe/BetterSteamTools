@@ -26,10 +26,22 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
 
       - name: Configure
-        run: cmake -S src -B build -G "Ninja Multi-Config"
+        run: cmake -S src -B build -G "Ninja Multi-Config" -DOPENSTEAMTOOL_BUILD_TESTS=ON
 
       - name: Build ${{ matrix.config }}
         run: cmake --build build --config ${{ matrix.config }}
+
+      - name: Guard — tests discovered (CI-005)
+        shell: pwsh
+        run: |
+          $out = ctest --test-dir build -C ${{ matrix.config }} -N 2>&1 | Out-String
+          Write-Output $out
+          if ($out -match 'Total Tests: (\d+)' -and [int]$Matches[1] -eq 0) {
+            Write-Error 'ctest discovered ZERO tests — CI-005 fail'; exit 1
+          }
+
+      - name: Run tests (CI-001)
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
 
       - name: Upload artifacts
         if: success()
