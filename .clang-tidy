@@ -13,4 +13,11 @@ Checks: 'clang-analyzer-*,bugprone-*,cert-*,concurrency-*,cppcoreguidelines-*,
 #   portability-avoid-pragma-once — inverted for this project: #pragma once IS
 #     the established project standard across every header.
 WarningsAsErrors: ''
+# Win32 umbrella headers: include-cleaner cannot model windows.h and demands
+# per-function headers (winbase.h...) that are not meant to be included
+# directly. Every Win32-heavy TU in the project hits this noise; ignoring the
+# umbrella keeps the check valuable for standard-library includes.
+CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: 'windows\.h;Windows\.h'
+
 HeaderFileExtensions: [h, hpp, hh]

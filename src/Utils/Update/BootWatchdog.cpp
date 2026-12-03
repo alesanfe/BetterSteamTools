@@ -6,6 +6,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <string>
 #include <system_error>
 
 namespace BootWatchdog {
@@ -19,14 +21,15 @@ std::string StagedPath(const std::string& selfDllPath) { return selfDllPath + ".
 
 bool Exists(const std::string& path)
 {
-    std::error_code ec;
-    return std::filesystem::exists(path, ec);
+    std::error_code errorCode;
+    return std::filesystem::exists(path, errorCode);
 }
 
 void RemoveQuietly(const std::string& path)
 {
-    if (Exists(path) && DeleteFileA(path.c_str()))
+    if (Exists(path) && DeleteFileA(path.c_str()) != 0) {
         LOG_INFO("BootWatchdog: removed {}", path);
+    }
 }
 
 } // namespace
@@ -34,8 +37,9 @@ void RemoveQuietly(const std::string& path)
 void RollbackIfPreviousInitCrashed(const std::string& selfDllPath)
 {
     const std::string marker = MarkerPath(selfDllPath);
-    if (!Exists(marker))
+    if (!Exists(marker)) {
         return;
+    }
 
     LOG_WARN("BootWatchdog: init-pending marker present — previous session died during init");
     const std::string backup = BackupPath(selfDllPath);
@@ -49,12 +53,12 @@ void RollbackIfPreviousInitCrashed(const std::string& selfDllPath)
     // operations (NTFS) — they complete or not at all. The currently running code is
     // still the broken build for this session; the NEXT start uses the restored one.
     const std::string parked = ParkedPath(selfDllPath);
-    if (!MoveFileExA(selfDllPath.c_str(), parked.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    if (MoveFileExA(selfDllPath.c_str(), parked.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
         LOG_ERROR("BootWatchdog: could not park broken DLL (error={}); rollback aborted", GetLastError());
         RemoveQuietly(marker);
         return;
     }
-    if (!MoveFileExA(backup.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    if (MoveFileExA(backup.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
         LOG_ERROR("BootWatchdog: could not restore backup (error={}); unparking", GetLastError());
         MoveFileExA(parked.c_str(), selfDllPath.c_str(), MOVEFILE_REPLACE_EXISTING);
         RemoveQuietly(marker);
