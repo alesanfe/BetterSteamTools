@@ -24,7 +24,7 @@
     }
   },
   "clang_tidy": {
-    "warnings": 7820,
+    "warnings": 7796,
     "method": "unique project-attributed warnings (file:line:col:check dedupe), curated config \u2014 trailing-return-type and avoid-pragma-once excluded as inverted-for-project",
     "measured_run": "47153093166",
     "ratchet": true,

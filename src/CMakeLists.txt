@@ -409,5 +409,5 @@ if(OPENSTEAMTOOL_BUILD_FUZZ)
         CXX_STANDARD_REQUIRED ON
     )
     target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
-    target_link_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address)
+    target_link_options(fuzz_pattern_parser PRIVATE /INFERASANLIBS)
 endif()
