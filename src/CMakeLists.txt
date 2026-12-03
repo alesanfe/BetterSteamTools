@@ -386,4 +386,28 @@ if(OPENSTEAMTOOL_BUILD_TESTS)
         CXX_STANDARD_REQUIRED ON
     )
     add_test(NAME updater_version_tests COMMAND updater_version_tests)
+
+endif()
+
+# SEC-020: libFuzzer harness for the pattern parser — clang-only feature, separate
+# option so MSVC builds never see it. Compile AND link with the sanitizer pair;
+# libFuzzer brings its own main().
+option(OPENSTEAMTOOL_BUILD_FUZZ "Build libFuzzer harnesses (clang-cl only)" OFF)
+if(OPENSTEAMTOOL_BUILD_FUZZ)
+    add_executable(fuzz_pattern_parser
+        tests/fuzz_pattern_parser.cpp
+        OSTPlatform/Numbers.cpp
+        OSTPlatform/Encoding.cpp
+    )
+    target_include_directories(fuzz_pattern_parser PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/OSTPlatform
+        ${CMAKE_CURRENT_SOURCE_DIR}/../.deps/tomlplusplus-src/include
+    )
+    set_target_properties(fuzz_pattern_parser PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
+    target_link_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address)
 endif()

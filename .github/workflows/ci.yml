@@ -13,6 +13,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  fuzz-pattern-parser:
+    name: Fuzz pattern parser (SEC-020)
+    runs-on: windows-latest
+    continue-on-error: true  # harness maturity — flip to blocking once stable, like lint
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure fuzz build (clang-cl + Ninja)
+        shell: pwsh
+        run: |
+          $cc = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter clang-cl.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match 'Llvm.x64' } | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $cc) { $cc = 'clang-cl' }
+          cmake -S src -B build-fuzz -G Ninja "-DCMAKE_CXX_COMPILER=$cc" "-DCMAKE_C_COMPILER=$cc" -DOPENSTEAMTOOL_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build fuzz harness
+        shell: pwsh
+        run: cmake --build build-fuzz --target fuzz_pattern_parser
+
+      - name: Fuzz for 5 minutes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force fuzz-artifacts | Out-Null
+          New-Item -ItemType Directory -Force fuzz-corpus | Out-Null
+          # seed with realistic structure: a minimal valid pattern file
+          '[0x12345678]' | Out-File -FilePath fuzz-corpus\seed1 -Encoding ascii -NoNewline
+          "`nsig = `"48 89 5C 24 ?? 57`"" | Out-File -FilePath fuzz-corpus\seed2 -Encoding ascii -NoNewline -Append
+          & .\build-fuzz\fuzz_pattern_parser.exe fuzz-corpus -max_total_time=300 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts\ 2>&1 | Tee-Object -FilePath fuzz-run.log | Select-Object -Last 15
+          Write-Output "fuzz exit code: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload fuzz artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-results
+          path: |
+            fuzz-artifacts/
+            fuzz-run.log
+            fuzz-corpus/
+          retention-days: 14
+
   signer-vectors:
     name: Manifest signer vectors
     runs-on: windows-latest
