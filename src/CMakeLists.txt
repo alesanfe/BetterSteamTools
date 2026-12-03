@@ -1,6 +1,19 @@
 cmake_minimum_required(VERSION 3.20)
 project(OpenSteamTool VERSION 1.0.0 LANGUAGES C CXX)
 
+
+#   cmake -S src -B build-lint -G Ninja -DCMAKE_CXX_COMPILER=clang-cl ^
+#       -DCMAKE_C_COMPILER=clang-cl -DOPENSTEAMTOOL_CLANG_TIDY=ON
+#   cmake --build build-lint
+option(OPENSTEAMTOOL_CLANG_TIDY "Run clang-tidy on all C++ sources during build" OFF)
+if(OPENSTEAMTOOL_CLANG_TIDY)
+    find_program(CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
+    set(CMAKE_CXX_CLANG_TIDY "${CLANG_TIDY_EXE}")
+    set(CMAKE_C_CLANG_TIDY "${CLANG_TIDY_EXE}")
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    message(STATUS "OpenSteamTool: clang-tidy enabled (${CLANG_TIDY_EXE})")
+endif()
+
 # PORT-002: reproducible builds — /Brepro strips PE timestamps/non-deterministic
 # linker output so identical sources produce identical hashes (verifiable releases).
 if(MSVC)
@@ -286,18 +299,6 @@ option(OPENSTEAMTOOL_BUILD_TESTS "Build host-side unit tests" OFF)
 
 # TEST-004: optional clang-tidy pass. Only meaningful with Ninja + clang-cl —
 # the VS generator cannot host clang-tidy, so this is a lint build, not CI default:
-#   cmake -S src -B build-lint -G Ninja -DCMAKE_CXX_COMPILER=clang-cl ^
-#       -DCMAKE_C_COMPILER=clang-cl -DOPENSTEAMTOOL_CLANG_TIDY=ON
-#   cmake --build build-lint
-option(OPENSTEAMTOOL_CLANG_TIDY "Run clang-tidy on all C++ sources during build" OFF)
-if(OPENSTEAMTOOL_CLANG_TIDY)
-    find_program(CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
-    set(CMAKE_CXX_CLANG_TIDY "${CLANG_TIDY_EXE}")
-    set(CMAKE_C_CLANG_TIDY "${CLANG_TIDY_EXE}")
-    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-    message(STATUS "OpenSteamTool: clang-tidy enabled (${CLANG_TIDY_EXE})")
-endif()
-
 if(OPENSTEAMTOOL_BUILD_TESTS)
     enable_testing()
     add_executable(manifest_signature_tests
