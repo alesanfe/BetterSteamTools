@@ -409,6 +409,13 @@ if(OPENSTEAMTOOL_BUILD_FUZZ)
         CXX_STANDARD_REQUIRED ON
     )
     target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
+    # MSVC STL emits #pragma detect_mismatch records for its ASan string/vector annotation
+    # state, but the prebuilt clang fuzzer/ASan runtimes carry a different one — lld-link then
+    # fails with "/failifmismatch: mismatch detected for 'annotate_string'". Disabling the
+    # annotations in our TUs makes every object agree on their absence; the annotations are an
+    # MSVC-only extra ASan signal, not needed under clang's own instrumentation.
+    target_compile_definitions(fuzz_pattern_parser PRIVATE
+        _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
     execute_process(
         COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
         OUTPUT_VARIABLE fuzz_resource_dir

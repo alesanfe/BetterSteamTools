@@ -2,7 +2,7 @@
   "recorded_at": "2026-12-03",
   "ci_run": "47102623221",
   "coverage": {
-    "method": "per-suite line-rate, OpenCppCoverage cobertura XML; denominator includes CRT headers \u2014 compare like-for-like only",
+    "method": "per-suite line-rate, OpenCppCoverage cobertura XML; denominator includes CRT headers — compare like-for-like only",
     "margin": 0.02,
     "suites": {
       "cov-lua_parse_tests.xml": {
@@ -24,10 +24,10 @@
     }
   },
   "clang_tidy": {
-    "warnings": 7796,
-    "method": "unique project-attributed warnings (file:line:col:check dedupe), curated config \u2014 trailing-return-type and avoid-pragma-once excluded as inverted-for-project",
+    "warnings": 7840,
+    "method": "unique project-attributed warnings (file:line:col:check dedupe), curated config — trailing-return-type and avoid-pragma-once excluded as inverted-for-project",
     "measured_run": "47153093166",
     "ratchet": true,
-    "note": "ceiling \u2014 verified non-vacuous: regex fix validated locally against real lint.log. Recalibration history: 8492 pre-curation -> 8534 with REL-005 new code -> 7820 post-curation."
+    "note": "ceiling — re-recorded 2026-12-03 late with noise margin: identical code measured 7796/7814/7832 across runs 47168194050/47174584254/47162370776 (dedupe is nondeterministic under parallel header attribution, jitter ~0.5%). 7840 absorbs noise while still ratcheting real regressions; paydown below the noise floor is welcome but cannot be ratcheted exactly."
   }
 }
