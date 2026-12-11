@@ -25,6 +25,13 @@ namespace {
     bool  g_licenseInitialized = false;
     bool  g_licenseRefreshPending = false;
 
+    // App ids for which the last CheckAppOwnership result came from a real
+    // package, not only from the injected package-0 license. CheckAppOwnership
+    // runs on a Steam thread while ticket capture is queried from the network
+    // thread, so the set is mutex-guarded.
+    std::mutex g_validLicenseMutex;
+    std::unordered_set<AppId_t> g_validLicenseApps;
+
     constexpr PackageId_t kInjectedPackageId = 0;
     constexpr uint64_t kInjectedPkgAccessToken = 10660652434190618804ull;
 
@@ -252,6 +259,21 @@ namespace {
         }
 
         bool result = oCheckAppOwnership(pObj, appId, pOwn);
+
+        // Record the genuine-license signal before any fake-package rewrite.
+        // A fake-only app resolves through package 0; an owned/shared app has a
+        // non-zero real package, and once the injected package coexists with it
+        // the app appears in more than one package.
+        if (pOwn) {
+            const bool validLicense = result &&
+                (pOwn->PackageId != kInjectedPackageId || pOwn->ExistInPackageNums > 1);
+            std::lock_guard<std::mutex> lock(g_validLicenseMutex);
+            if (validLicense)
+                g_validLicenseApps.insert(appId);
+            else
+                g_validLicenseApps.erase(appId);
+        }
+
         TryInitFakeLicenseOnce();
         Hooks_Package::TryDumpOwnedDepots();
 
@@ -282,6 +304,11 @@ namespace {
 namespace Hooks_Package {
     bool LicenseRetryBudgetExpired() {
         return g_licenseRetryExpired.load(std::memory_order_acquire);
+    }
+
+    bool HasValidLicense(AppId_t appId) {
+        std::lock_guard<std::mutex> lock(g_validLicenseMutex);
+        return g_validLicenseApps.count(appId) != 0;
     }
 
 

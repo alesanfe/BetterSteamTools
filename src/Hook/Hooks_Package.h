@@ -19,6 +19,11 @@ namespace Hooks_Package {
     // grace+retry first, layout-dependent write only as the loud last resort).
     bool LicenseRetryBudgetExpired();
 
+    // True when CheckAppOwnership most recently saw a real package license for
+    // appId (owned, family-shared, borrowed, trial, etc.), as opposed to only
+    // the injected package-0 license. Used to gate persistence of real tickets.
+    bool HasValidLicense(AppId_t appId);
+
     // One entry of the license list Steam sends after logon. The access token is
     // required: GetPackageInfo will not return a PackageInfo without it.
     struct License {

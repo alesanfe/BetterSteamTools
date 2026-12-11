@@ -597,6 +597,12 @@ uint64 IdentityToReport(AppId_t appId)
     return report;
 }
 
+void Invalidate(AppId_t appId)
+{
+    std::lock_guard lock(g_mutex);
+    g_entries.erase(appId);
+}
+
 void Reset()
 {
     std::lock_guard lock(g_mutex);

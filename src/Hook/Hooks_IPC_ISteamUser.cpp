@@ -8,8 +8,10 @@
 #include "Pipe/Features/DenuvoAuth/DenuvoAuth.h"
 #include "Utils/Logging/Log.h"
 #include "Hooks_Misc.h"
+#include "Hooks_Package.h"
 #include "Utils/Config/LuaConfig.h"
 
+#include <algorithm>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +25,27 @@ namespace {
     // keeping GetEncryptedAppTicket's credential-store serve as the fallback.
     std::mutex g_freshEticketMutex;
     std::unordered_map<AppId_t, std::vector<uint8_t>> g_freshEticket;
+
+    // Persist the real ticket Steam just answered before TicketAuthority may
+    // replace the response. The license gate keeps fake-package apps from
+    // storing a blob that did not come from a genuine owned/shared session.
+    void CaptureOrigOwnershipTicket(CUtlBuffer* pWrite,
+                                    const GetAppOwnershipTicketExtendedDataReq& req,
+                                    AppId_t appId)
+    {
+        if (!LuaConfig::HasDepot(appId, false) || !Hooks_Package::HasValidLicense(appId)) return;
+
+        GetAppOwnershipTicketExtendedDataResp orig{pWrite, static_cast<size_t>(req.cbMaxTicket())};
+        if (!orig.ok() || orig.returnValue() == 0) return;
+
+        const auto span = orig.pTicket();
+        const size_t size = (std::min)(span.size(), static_cast<size_t>(orig.returnValue()));
+        if (size < AppTicket::kAppTicketMinimumValidSize ||
+            size > AppTicket::kAppTicketMaximumValidSize) return;
+
+        AppTicket::CaptureServerAppTicket(
+            appId, std::vector<uint8_t>(span.data(), span.data() + size));
+    }
 
     // [Post-Handler]: IClientUser::GetSteamID
     void HandlerPost_IClientUser_GetSteamID(CPipeClient* pipe,CUtlBuffer* pRead, CUtlBuffer* pWrite)
@@ -58,6 +81,7 @@ namespace {
         if (req.cbMaxTicket() < 0) return;
 
         AppId_t appId = req.unAppID() == kOnlineFixAppId ? Hooks_Misc::ResolveAppId() : req.unAppID();
+        CaptureOrigOwnershipTicket(pWrite, req, appId);
 
         // The ticket authority owns this decision: it answers with a validated
         // stored ticket when one exists and otherwise forges from a locally

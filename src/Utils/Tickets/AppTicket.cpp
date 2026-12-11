@@ -9,7 +9,7 @@ namespace AppTicket {
 namespace {
 
     constexpr size_t kUsableBlobMinBytes = kAppTicketSignatureSize + 1;  // longer than the signature
-    constexpr size_t kUsableBlobMaxBytes = 0x10000;                      // 64 KiB sanity bound
+    constexpr size_t kUsableBlobMaxBytes = kAppTicketMaximumValidSize;   // 64 KiB sanity bound
     constexpr size_t kSteamIdTicketMinimumSize = 16;
 
 } // namespace
@@ -165,6 +165,42 @@ namespace {
         }
 
         LOG_INFO("Wrote SteamID for AppId {} ({})", appId, steamId);
+        return true;
+    }
+
+    bool CaptureServerAppTicket(AppId_t appId, const std::vector<uint8_t>& data)
+    {
+        if (data.size() < kAppTicketMinimumValidSize || !IsUsableForgeSourceTicket(data)) {
+            LOG_WARN("CaptureServerAppTicket: AppId {} malformed ticket ({} bytes), skip",
+                     appId, data.size());
+            return false;
+        }
+
+        const uint32 embeddedAppId = *reinterpret_cast<const uint32*>(data.data() + kAppTicketAppIdOffset);
+        if (embeddedAppId != appId) {
+            LOG_WARN("CaptureServerAppTicket: AppId {} response embeds AppId {}, skip",
+                     appId, embeddedAppId);
+            return false;
+        }
+
+        const uint64_t steamId = ExtractSteamIdFromTicketBytes(data);
+        if (steamId == 0) {
+            LOG_WARN("CaptureServerAppTicket: AppId {} ticket has no SteamID, skip", appId);
+            return false;
+        }
+
+        std::vector<uint8_t> existing;
+        const auto status = OSTPlatform::SteamCredentialStore::GetAppTicket(appId, existing);
+        if (status == OSTPlatform::SteamCredentialStore::Status::Ok && existing == data) {
+            LOG_TRACE("CaptureServerAppTicket: AppId {} store already holds this ticket, skip", appId);
+            return false;
+        }
+
+        if (!WriteAppOwnershipTicket(appId, data)) return false;
+        WriteSteamID(appId, steamId);
+        TicketAuthority::Invalidate(appId);
+        LOG_INFO("CaptureServerAppTicket: AppId {} captured real ticket ({} bytes, steamid={})",
+                 appId, data.size(), steamId);
         return true;
     }
 

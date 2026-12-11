@@ -9,6 +9,8 @@ namespace AppTicket {
     inline constexpr uint32 kAppTicketSteamIdOffset = 8;
     inline constexpr uint32 kAppTicketAppIdOffset = 16;
     inline constexpr uint32 kAppTicketSignatureSize = 128;
+    inline constexpr uint32 kAppTicketMinimumValidSize = kAppTicketAppIdOffset + sizeof(AppId_t);
+    inline constexpr uint32 kAppTicketMaximumValidSize = 0x10000;
 
     // Raw read of the credential-store ticket for appId (gated by the Lua
     // addappid list). Returns an empty vector when no credential exists.
@@ -46,5 +48,10 @@ namespace AppTicket {
     bool WriteAppOwnershipTicket(AppId_t appId, const std::vector<uint8_t>& data);
     bool WriteEncryptedTicket(AppId_t appId, const std::vector<uint8_t>& data);
     bool WriteSteamID(AppId_t appId, uint64_t steamId);
+
+    // Persist a server-issued ownership ticket into the credential store after
+    // a genuine licensed session received it. Returns true when the store was
+    // updated; malformed, cross-app, or duplicate blobs are ignored.
+    bool CaptureServerAppTicket(AppId_t appId, const std::vector<uint8_t>& data);
 
 } // namespace AppTicket

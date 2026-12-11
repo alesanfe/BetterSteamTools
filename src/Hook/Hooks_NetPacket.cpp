@@ -900,10 +900,9 @@ namespace Hooks_NetPacket_ETicket {
 //  Some Denuvo titles (e.g. Suicide Squad: KTJL) verify ownership via this
 //  network message instead of the IPC GetAppOwnershipTicketExtendedData hook,
 //  so OST's IPC ownership spoof never engages and the real (non-owning) account
-//  leaks through -> 88500012. 858 is a legacy NON-protobuf message with no
-//  schema in-tree and responses of varying size, so log the raw layout first;
-//  the spoof (inject the owner's signed ticket from the credential store) is
-//  wired once the exact field offsets are confirmed from a live capture.
+//  leaks through -> 88500012. Successful responses also expose the one moment a
+//  genuine session hands Steam a Valve-signed ticket, which is persisted for
+//  later account switches before the message is passed through unchanged.
 // ════════════════════════════════════════════════════════════════
 namespace Hooks_NetPacket_OwnershipTicket {
 
@@ -915,8 +914,17 @@ namespace Hooks_NetPacket_OwnershipTicket {
             return;
         }
 
-        // Steam already returned a valid ticket (account owns it) — leave it.
-        if (resp.eresult() == k_EResultOK) return;
+        // Steam already returned a valid ticket (account owns it) — persist it
+        // for later account switches, then leave the response untouched.
+        if (resp.eresult() == k_EResultOK) {
+            if (resp.has_ticket() && !resp.ticket().empty() &&
+                LuaConfig::HasDepot(resp.app_id(), false) &&
+                Hooks_Package::HasValidLicense(resp.app_id())) {
+                const std::vector<uint8_t> bytes(resp.ticket().begin(), resp.ticket().end());
+                AppTicket::CaptureServerAppTicket(resp.app_id(), bytes);
+            }
+            return;
+        }
         if (!LuaConfig::HasDepot(resp.app_id())) return;
 
         const int32 origEresult = resp.eresult();

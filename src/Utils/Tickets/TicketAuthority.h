@@ -73,6 +73,10 @@ namespace TicketAuthority {
     // ETicket without its AppTicket) and drops the cached decision for the app.
     void NoteImport(AppId_t appId, ImportKind kind, const std::vector<uint8_t>& blob);
 
+    // Drop the cached decision for one app after ticket material outside the
+    // import paths changes (for example, a server-issued ticket was captured).
+    void Invalidate(AppId_t appId);
+
     // SteamID that must be reported for appId so the DRM sees a single identity
     // across all its checks. Returns 0 to keep the real signed-in account (no
     // spoof) - the default whenever the expected identity IS the signed-in
