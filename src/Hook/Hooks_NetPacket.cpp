@@ -20,6 +20,7 @@
 #include "OSTPlatform/include/Memory.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>

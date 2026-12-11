@@ -1,6 +1,8 @@
 #include "Hooks_IPC.h"
 #include "Hooks_IPC_ISteamUser.h"
+#include "IPCMessages.gen.h"
 #include "PendingAPICalls.h"
+#include "Steam/Structs.h"
 #include "Utils/Tickets/AppTicket.h"
 #include "Utils/Tickets/EticketClient.h"
 #include "Utils/Tickets/TicketAuthority.h"
@@ -12,7 +14,10 @@
 #include "Utils/Config/LuaConfig.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -33,18 +38,25 @@ namespace {
                                     const GetAppOwnershipTicketExtendedDataReq& req,
                                     AppId_t appId)
     {
-        if (!LuaConfig::HasDepot(appId, false) || !Hooks_Package::HasValidLicense(appId)) return;
+        if (!LuaConfig::HasDepot(appId, false) || !Hooks_Package::HasValidLicense(appId)) {
+            return;
+        }
 
         GetAppOwnershipTicketExtendedDataResp orig{pWrite, static_cast<size_t>(req.cbMaxTicket())};
-        if (!orig.ok() || orig.returnValue() == 0) return;
+        if (!orig.ok() || orig.returnValue() == 0) {
+            return;
+        }
 
         const auto span = orig.pTicket();
         const size_t size = (std::min)(span.size(), static_cast<size_t>(orig.returnValue()));
         if (size < AppTicket::kAppTicketMinimumValidSize ||
-            size > AppTicket::kAppTicketMaximumValidSize) return;
+            size > AppTicket::kAppTicketMaximumValidSize) {
+            return;
+        }
 
+        const auto ticketSpan = span.first(size);
         AppTicket::CaptureServerAppTicket(
-            appId, std::vector<uint8_t>(span.data(), span.data() + size));
+            appId, std::vector<uint8_t>(ticketSpan.begin(), ticketSpan.end()));
     }
 
     // [Post-Handler]: IClientUser::GetSteamID
@@ -52,7 +64,9 @@ namespace {
     {
         AppId_t appId = Hooks_Misc::ResolveAppId();
         GetSteamIDResp resp{pWrite};
-        if (!resp.ok()) return;
+        if (!resp.ok()) {
+            return;
+        }
 
         // Spoof whenever we have a pool-account ticket for this app, not just
         // inside the Denuvo auth window. Denuvo reads its cached offline
@@ -75,10 +89,14 @@ namespace {
     void HandlerPost_IClientUser_GetAppOwnershipTicketExtendedData(CPipeClient* pipe, CUtlBuffer* pRead, CUtlBuffer* pWrite)
     {
         GetAppOwnershipTicketExtendedDataReq req{pRead};
-        if (!req.ok()) return;
+        if (!req.ok()) {
+            return;
+        }
 
         LOG_IPC_DEBUG("IClientUser::GetAppOwnershipTicketExtendedData:{}", req.DebugString());
-        if (req.cbMaxTicket() < 0) return;
+        if (req.cbMaxTicket() < 0) {
+            return;
+        }
 
         AppId_t appId = req.unAppID() == kOnlineFixAppId ? Hooks_Misc::ResolveAppId() : req.unAppID();
         CaptureOrigOwnershipTicket(pWrite, req, appId);
@@ -103,10 +121,14 @@ namespace {
         }
 
         GetAppOwnershipTicketExtendedDataResp resp{pWrite, static_cast<size_t>(req.cbMaxTicket())};
-        if (!resp.ok()) return;
+        if (!resp.ok()) {
+            return;
+        }
 
         resp.set_returnValue(decision.totalSize);
-        if (!resp.set_pTicket(decision.bytes)) return;
+        if (!resp.set_pTicket(decision.bytes)) {
+            return;
+        }
         resp.set_piAppId(decision.appIdOffset);
         resp.set_piSteamId(decision.steamIdOffset);
         resp.set_piSignature(decision.signatureOffset);
@@ -124,7 +146,9 @@ namespace {
     void HandlerPost_IClientUser_RequestEncryptedAppTicket(CPipeClient* pipe, CUtlBuffer* pRead, CUtlBuffer* pWrite)
     {
         RequestEncryptedAppTicketResp resp{pWrite};
-        if (!resp.ok()) return;
+        if (!resp.ok()) {
+            return;
+        }
 
         AppId_t appId = Hooks_Misc::ResolveAppId();
 
@@ -135,7 +159,9 @@ namespace {
         {
             RequestEncryptedAppTicketReq req{pRead};
             std::span<const uint8_t> nonce;
-            if (req.ok()) nonce = req.pData();
+            if (req.ok()) {
+                nonce = req.pData();
+            }
             // Whatever account the registry's current static ticket already
             // belongs to (0 if none or stale) - lets the backend pin the mint
             // to that SAME account instead of risking a different pool pick.
@@ -185,7 +211,9 @@ namespace {
         {
             std::lock_guard<std::mutex> lock(g_freshEticketMutex);
             auto it = g_freshEticket.find(appId);
-            if (it != g_freshEticket.end()) ticket = it->second;
+            if (it != g_freshEticket.end()) {
+                ticket = it->second;
+            }
         }
         const bool fromFresh = !ticket.empty();
         if (ticket.empty()) {
@@ -205,11 +233,15 @@ namespace {
         }
 
         GetEncryptedAppTicketResp resp{pWrite};
-        if (!resp.ok()) return;
+        if (!resp.ok()) {
+            return;
+        }
 
         resp.set_returnValue(true);
         resp.set_pcbTicket(ticketSize);
-        if (!resp.set_pTicket(ticket)) return;
+        if (!resp.set_pTicket(ticket)) {
+            return;
+        }
 
         LOG_IPC_DEBUG("GetEncryptedAppTicket: AppId={} {}", appId, resp.DebugString());
     }

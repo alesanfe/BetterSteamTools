@@ -4,14 +4,22 @@
 #include "dllmain.h"
 #include "Utils/HookSupport/VehCommon.h"
 #include "Utils/SteamMetadata/PatternLoader.h"
+#include "OSTPlatform/include/Detour.h"
 #include "OSTPlatform/include/Memory.h"
 #include "OSTPlatform/include/Thread.h"
+#include "Steam/Structs.h"
+#include "Steam/Types.h"
+#include "Utils/Config/LuaConfig.h"
+#include "Utils/Logging/Log.h"
 #include <windows.h>
 #include <atomic>
 #include <chrono>
 #include <thread>
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -37,16 +45,18 @@ namespace {
 
     constexpr PackageId_t kInjectedPackageId = 0;
     constexpr uint64_t kInjectedPkgAccessToken = 10660652434190618804ull;
+    constexpr uint32_t kDepotLicenseGateLogFirst = 5;
+    constexpr uint32_t kDepotLicenseGateLogEvery = 100;
 
-    HOOK_FUNC(DepotLicenseGate, bool, void* pUser, AppId_t depotId, AppId_t appId) {
+    HOOK_FUNC(DepotLicenseGate, bool, void* pUser, AppId_t depotId, AppId_t appId) { // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
         // Lua-configured ids include depot ids as well as app ids. Steam asks
         // this gate before some depot lists have been materialized, so letting
         // configured depots through here avoids rejecting them during that
         // startup window. Unconfigured ids keep Steam's original answer.
         if (LuaConfig::HasDepot(depotId, false)) {
             static std::atomic<uint32_t> logged{0};
-            const uint32_t n = logged.fetch_add(1, std::memory_order_relaxed);
-            if (n < 5 || n % 100 == 0) {
+            const uint32_t logCount = logged.fetch_add(1, std::memory_order_relaxed);
+            if (logCount < kDepotLicenseGateLogFirst || logCount % kDepotLicenseGateLogEvery == 0) {
                 LOG_PACKAGE_DEBUG("DepotLicenseGate: lua depot {} granted (app {})", depotId, appId);
             }
             return true;
@@ -61,21 +71,21 @@ namespace {
     // missing-signature popup.
     void* ResolveDepotLicenseGate() {
         void* address = PatternLoader::FindPattern(client_hModule, "DepotLicenseGate", false);
-        if (!address) {
+        if (address == nullptr) {
             LOG_PACKAGE_INFO("DepotLicenseGate: signature table has no entry; optional hook disabled");
             return nullptr;
         }
 
         const auto image = OSTPlatform::Memory::GetModuleImage(client_hModule);
-        if (!image || !image->base || image->size == 0) {
+        if (!image.has_value() || image->base == nullptr || image->size == 0) {
             LOG_PACKAGE_ERROR("DepotLicenseGate: GetModuleImage failed; optional hook disabled");
             return nullptr;
         }
 
         uint8_t* base = image->base;
         const size_t imageSize = image->size;
-        const uintptr_t addressValue = reinterpret_cast<uintptr_t>(address);
-        const uintptr_t baseValue = reinterpret_cast<uintptr_t>(base);
+        const auto addressValue = reinterpret_cast<uintptr_t>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+        const auto baseValue = reinterpret_cast<uintptr_t>(base); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
         if (addressValue < baseValue || addressValue - baseValue >= imageSize) {
             LOG_PACKAGE_ERROR("DepotLicenseGate: resolved address {} outside module image [{}..+0x{:X}]; optional hook disabled",
                               address, static_cast<const void*>(base), imageSize);
@@ -86,7 +96,7 @@ namespace {
             LOG_PACKAGE_ERROR("DepotLicenseGate: module image too small for DOS header; optional hook disabled");
             return nullptr;
         }
-        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
         if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
             LOG_PACKAGE_ERROR("DepotLicenseGate: bad DOS signature; optional hook disabled");
             return nullptr;
@@ -97,10 +107,12 @@ namespace {
             LOG_PACKAGE_ERROR("DepotLicenseGate: NT header outside module image; optional hook disabled");
             return nullptr;
         }
-        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + ntOffset);
-        if (nt->Signature != IMAGE_NT_SIGNATURE ||
-            nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
-            nt->OptionalHeader.SizeOfImage > imageSize) {
+        const std::span<const uint8_t> imageBytes{base, imageSize};
+        const auto* ntHeaders = reinterpret_cast<const IMAGE_NT_HEADERS64*>( // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+            imageBytes.subspan(ntOffset).data());
+        if (ntHeaders->Signature != IMAGE_NT_SIGNATURE ||
+            ntHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+            ntHeaders->OptionalHeader.SizeOfImage > imageSize) {
             LOG_PACKAGE_ERROR("DepotLicenseGate: malformed NT headers; optional hook disabled");
             return nullptr;
         }
@@ -112,7 +124,7 @@ namespace {
         DWORD64 unwindImageBase = 0;
         PRUNTIME_FUNCTION runtimeFunction = RtlLookupFunctionEntry(
             static_cast<DWORD64>(addressValue), &unwindImageBase, nullptr);
-        if (!runtimeFunction) {
+        if (runtimeFunction == nullptr) {
             LOG_PACKAGE_ERROR("DepotLicenseGate: no unwind metadata at {}; optional hook disabled", address);
             return nullptr;
         }
@@ -188,12 +200,16 @@ namespace {
         while (std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(delay);
             // A newer injection window started meanwhile — its own waiter owns the retry now.
-            if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) return;
+            if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) {
+                return;
+            }
             if (MarkLicenseAsChangedAndProcessUpdates())
                 LOG_PACKAGE_DEBUG("LicenseRetryDriver: re-triggered license processing (gen={})", gen);
             delay = (std::min)(delay * 2, kLicenseRetryMax);
         }
-        if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) return;
+        if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) {
+            return;
+        }
 
         // Budget expired. We cannot observe per-id completion from outside, so this does not
         // distinguish "resolved long ago" from "never resolvable" — but the fallback only
@@ -259,14 +275,18 @@ namespace {
     }
 
     bool TryInitFakeLicenseOnce() {
-        if (g_licenseInitialized) return true;
+        if (g_licenseInitialized) {
+            return true;
+        }
         if(CAPTURE_READY(GetPackageInfo)){
             PackageInfo* pPkg = oGetPackageInfo(g_pCPackageInfo, kInjectedPackageId, kInjectedPkgAccessToken);
             if(!pPkg) {
                 LOG_PACKAGE_WARN("TryInitFakeLicenseOnce: GetPackageInfo returned null for injected package");
                 return false;
             }
-            if(!g_pInjectedPackageInfo) g_pInjectedPackageInfo = pPkg;
+            if(!g_pInjectedPackageInfo) {
+                g_pInjectedPackageInfo = pPkg;
+            }
             return InitFakeLicenseOnce(pPkg);
         }
         return false;
@@ -295,7 +315,9 @@ namespace {
         std::string out;
         const uint32 shown = vec.m_Size < maxShown ? vec.m_Size : maxShown;
         for (uint32 i = 0; i < shown; ++i) {
-            if (i) out += ", ";
+            if (i) {
+                out += ", ";
+            }
             out += std::to_string(vec.m_Memory.m_pMemory[i]);
         }
         if (vec.m_Size > shown)
@@ -324,7 +346,9 @@ namespace {
 
             for (uint32 i = 0; i < pPkg->DepotIdVec.m_Size; ++i) {
                 const uint32_t depotId = pPkg->DepotIdVec.m_Memory.m_pMemory[i];
-                if (depotId) owned.push_back(depotId);
+                if (depotId) {
+                    owned.push_back(depotId);
+                }
             }
 
             LOG_PACKAGE_INFO("OwnedDepots: package {} apps={} depots={} | appids=[{}] | depotids=[{}]",
@@ -362,7 +386,9 @@ namespace {
                                  ? i + kPerLine : g_ownedDepots.size();
                 std::string chunk;
                 for (size_t j = i; j < end; ++j) {
-                    if (j > i) chunk += ", ";
+                    if (j > i) {
+                        chunk += ", ";
+                    }
                     chunk += std::to_string(g_ownedDepots[j]);
                 }
                 LOG_PACKAGE_DEBUG("OwnedDepots[{}-{}]: {}", i, end - 1, chunk);
@@ -383,27 +409,31 @@ namespace {
         // A fake-only app resolves through package 0; an owned/shared app has a
         // non-zero real package, and once the injected package coexists with it
         // the app appears in more than one package.
-        if (pOwn) {
+        if (pOwn != nullptr) {
             const bool validLicense = result &&
                 (pOwn->PackageId != kInjectedPackageId || pOwn->ExistInPackageNums > 1);
-            std::lock_guard<std::mutex> lock(g_validLicenseMutex);
-            if (validLicense)
+            const std::scoped_lock<std::mutex> lock{g_validLicenseMutex};
+            if (validLicense) {
                 g_validLicenseApps.insert(appId);
-            else
+            } else {
                 g_validLicenseApps.erase(appId);
+            }
         }
 
         TryInitFakeLicenseOnce();
         Hooks_Package::TryDumpOwnedDepots();
 
         if (LuaConfig::HasDepot(appId,false)) {
+            if (pOwn == nullptr) {
+                return result;
+            }
             // Keep Steam's current family license, including any lock or expiry.
-            if (result && pOwn && pOwn->PackageId != kInjectedPackageId &&
+            if (result && pOwn != nullptr && pOwn->PackageId != kInjectedPackageId &&
                 (pOwn->bFamilyShared || pOwn->bBorrowed)) {
                 return result;
             }
 
-            if (result && pOwn->ExistInPackageNums > 1) {
+            if (result && pOwn != nullptr && pOwn->ExistInPackageNums > 1) {
                 // Actually owned — record so HasDepot excludes it going forward
                 LuaConfig::MarkOwned(appId);
                 pOwn->ReleaseState = EAppReleaseState::Released;
@@ -426,8 +456,8 @@ namespace Hooks_Package {
     }
 
     bool HasValidLicense(AppId_t appId) {
-        std::lock_guard<std::mutex> lock(g_validLicenseMutex);
-        return g_validLicenseApps.count(appId) != 0;
+        const std::scoped_lock<std::mutex> lock{g_validLicenseMutex};
+        return g_validLicenseApps.contains(appId);
     }
 
 
@@ -437,8 +467,12 @@ namespace Hooks_Package {
     }
 
     void TryDumpOwnedDepots() {
-        if (g_ownedDepotsDumped || g_pendingLicenses.empty()) return;
-        if (!CAPTURE_READY(GetPackageInfo)) return;
+        if (g_ownedDepotsDumped || g_pendingLicenses.empty()) {
+            return;
+        }
+        if (!CAPTURE_READY(GetPackageInfo)) {
+            return;
+        }
 
         // Set before dumping, not after: DumpOwnedDepots calls back into
         // steamclient, and CheckAppOwnership is what drives us — without this
@@ -465,11 +499,11 @@ namespace Hooks_Package {
 
         // Keep the optional gate in its own Detours transaction. An Attach
         // failure here must not disturb the already-installed ownership hook.
-        if (void* gateTarget = ResolveDepotLicenseGate()) {
-            oDepotLicenseGate = reinterpret_cast<DepotLicenseGate_t>(gateTarget);
-            HOOK_BEGIN();
-            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oDepotLicenseGate),
-                                             reinterpret_cast<void*>(hkDepotLicenseGate))) {
+        if (void* gateTarget = ResolveDepotLicenseGate(); gateTarget != nullptr) {
+            oDepotLicenseGate = reinterpret_cast<DepotLicenseGate_t>(gateTarget); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+            HOOK_BEGIN(); // NOLINT(cppcoreguidelines-avoid-do-while)
+            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oDepotLicenseGate), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+                                             reinterpret_cast<void*>(hkDepotLicenseGate))) { // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
                 LOG_PACKAGE_WARN("DepotLicenseGate: DetourAttach failed; optional hook disabled");
                 oDepotLicenseGate = nullptr;
                 _ost_detour_transaction_ok_ = false;
@@ -483,9 +517,9 @@ namespace Hooks_Package {
         UNINSTALL_HOOK_C(CheckAppOwnership);
         UNHOOK_END();
 
-        if (oDepotLicenseGate) {
+        if (oDepotLicenseGate != nullptr) {
             UNHOOK_BEGIN();
-            UNINSTALL_HOOK(DepotLicenseGate);
+            UNINSTALL_HOOK(DepotLicenseGate); // NOLINT(cppcoreguidelines-avoid-do-while,cppcoreguidelines-pro-type-reinterpret-cast)
             UNHOOK_END();
         }
     }
@@ -546,7 +580,7 @@ namespace Hooks_Package {
 
         // Newly added apps need the steamui-side ownership push as well.
         if (!addedIds.empty()) {
-            std::vector<AppId_t> pushedAdditions(addedIds.begin(), addedIds.end());
+            const std::vector<AppId_t> pushedAdditions(addedIds.begin(), addedIds.end());
             Hooks_SteamUI::QueueAdditions(pushedAdditions);
         }
 

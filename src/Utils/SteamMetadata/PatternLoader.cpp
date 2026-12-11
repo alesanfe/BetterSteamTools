@@ -7,7 +7,9 @@
 #include "Utils/SteamMetadata/SteamDiagnostics.h"
 #include "Utils/Support/FnvHash.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -17,11 +19,12 @@
 
 // ---- compile-time sanity checks for FNV-1a table keys ----
 // If the steam-monitor bot uses the same algorithm these must hold.
-static_assert(Fnv1aHash("BBuildAndAsyncSendFrame") == 0x82428E37u,
+static_assert(Fnv1aHash("BBuildAndAsyncSendFrame") == 0x82428E37U,
               "FNV-1a mismatch for BBuildAndAsyncSendFrame");
-static_assert(Fnv1aHash("BuildDepotDependency") == 0xC37F2D8Eu,
+static_assert(Fnv1aHash("BuildDepotDependency") == 0xC37F2D8EU,
               "FNV-1a mismatch for BuildDepotDependency");
-static_assert(Fnv1aHash("DepotLicenseGate") == 0xDE81583Bu,
+constexpr uint32_t kDepotLicenseGateFnv1a = 0xDE81583BU;
+static_assert(Fnv1aHash("DepotLicenseGate") == kDepotLicenseGateFnv1a,
               "FNV-1a mismatch for DepotLicenseGate");
 
 namespace {
@@ -53,7 +56,9 @@ static void* ScanModule(OSTPlatform::DynamicLibrary::ModuleHandle module,
                         const std::vector<uint8_t>& mask)
 {
     const auto image = OSTPlatform::Memory::GetModuleImage(module);
-    if (!image) return nullptr;
+    if (!image) {
+        return nullptr;
+    }
     return PatternCore::ScanBytes(image->base, image->size, bytes, mask);
 }
 
@@ -145,7 +150,9 @@ void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module,
         // Load() was never called for this module.
         LOG_WARN("PatternLoader: FindPattern called for module that was never loaded "
                  "('{}')", funcName);
-        if (reportMissing) g_missingFunctions.emplace_back(funcName);
+        if (reportMissing) {
+            g_missingFunctions.emplace_back(funcName);
+        }
         return nullptr;
     }
 
@@ -168,7 +175,7 @@ void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module,
     if (entry.rva != 0) {
         const auto image = OSTPlatform::Memory::GetModuleImage(module);
         if (image && entry.rva < image->size) {
-            void* addr = image->base + entry.rva;
+            void* addr = std::span<uint8_t>{image->base, image->size}.subspan(entry.rva).data();
             LOG_DEBUG("PatternLoader: {} resolved via RVA 0x{:X}", funcName, entry.rva);
             return addr;
         }
@@ -198,13 +205,17 @@ void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module,
         LOG_WARN("PatternLoader: entry for '{}' has neither rva nor sig", funcName);
     }
 
-    if (reportMissing) g_missingFunctions.emplace_back(funcName);
+    if (reportMissing) {
+        g_missingFunctions.emplace_back(funcName);
+    }
     return nullptr;
 }
 
 void ReportMissingFunctions()
 {
-    if (g_missingFunctions.empty()) return;
+    if (g_missingFunctions.empty()) {
+        return;
+    }
 
     // Build the list
     std::string list;

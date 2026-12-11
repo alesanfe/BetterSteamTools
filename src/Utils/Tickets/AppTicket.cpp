@@ -5,6 +5,11 @@
 #include "Utils/Logging/Log.h"
 #include "Utils/Tickets/TicketAuthority.h"
 
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <span>
+
 namespace AppTicket {
 namespace {
 
@@ -12,15 +17,35 @@ namespace {
     constexpr size_t kUsableBlobMaxBytes = kAppTicketMaximumValidSize;   // 64 KiB sanity bound
     constexpr size_t kSteamIdTicketMinimumSize = 16;
 
+    uint32 ReadLe32(const std::vector<uint8_t>& data, size_t offset)
+    {
+        uint32 value = 0;
+        const std::span<const uint8_t> bytes{data.data(), data.size()};
+        std::memcpy(&value, bytes.subspan(offset).data(), sizeof(value));
+        return value;
+    }
+
+    uint64_t ReadLe64(const std::vector<uint8_t>& data, size_t offset)
+    {
+        uint64_t value = 0;
+        const std::span<const uint8_t> bytes{data.data(), data.size()};
+        std::memcpy(&value, bytes.subspan(offset).data(), sizeof(value));
+        return value;
+    }
+
 } // namespace
 
     bool IsUsableForgeSourceTicket(const std::vector<uint8_t>& data)
     {
-        if (data.size() < kUsableBlobMinBytes) return false;
-        if (data.size() > kUsableBlobMaxBytes) return false;
+        if (data.size() < kUsableBlobMinBytes) {
+            return false;
+        }
+        if (data.size() > kUsableBlobMaxBytes) {
+            return false;
+        }
         // The first word is the signature offset the DRM layer reads; a
         // placeholder blob has none, so it cannot be served or forged from.
-        return *reinterpret_cast<const uint32*>(data.data()) != 0;
+        return ReadLe32(data, 0) != 0;
     }
 
     std::vector<uint8_t> GetAppOwnershipTicketFromCredentialStore(AppId_t appId)
@@ -45,7 +70,9 @@ namespace {
     std::vector<uint8_t> GetValidatedAppOwnershipTicketFromCredentialStore(AppId_t appId)
     {
         std::vector<uint8_t> ticket = GetAppOwnershipTicketFromCredentialStore(appId);
-        if (ticket.empty()) return ticket;
+        if (ticket.empty()) {
+            return ticket;
+        }
 
         // A stored blob that does not embed this app id (stale write, or a
         // ticket meant for another app) must not be served: DRM-wrapped titles
@@ -56,7 +83,7 @@ namespace {
                      appId, ticket.size());
             return {};
         }
-        const uint32 embeddedAppId = *reinterpret_cast<const uint32*>(ticket.data() + kAppTicketAppIdOffset);
+        const uint32 embeddedAppId = ReadLe32(ticket, kAppTicketAppIdOffset);
         if (embeddedAppId != appId) {
             LOG_WARN("GetValidatedAppOwnershipTicket: AppId {} cached ticket embeds AppId {} - stale, ignoring",
                      appId, embeddedAppId);
@@ -96,8 +123,9 @@ namespace {
         ticket.reserve(source.size() + sizeof(AppId_t));
         ticket.insert(ticket.end(), source.begin(), source.begin() + signedSize);
 
-        const uint8_t* appIdBytes = reinterpret_cast<const uint8_t*>(&appId);
-        ticket.insert(ticket.end(), appIdBytes, appIdBytes + sizeof(AppId_t));
+        std::array<uint8_t, sizeof(AppId_t)> appIdBytes{};
+        std::memcpy(appIdBytes.data(), &appId, sizeof(appId));
+        ticket.insert(ticket.end(), appIdBytes.begin(), appIdBytes.end());
         ticket.insert(ticket.end(), source.begin() + signedSize, source.end());
         return ticket;
     }
@@ -125,8 +153,10 @@ namespace {
     uint64_t ExtractSteamIdFromTicketBytes(const std::vector<uint8_t>& ticket)
     {
         // Layout: ticket bytes start with [uint32 Size][uint32 Version][uint64 SteamID][...].
-        if (ticket.size() < kSteamIdTicketMinimumSize) return 0;
-        return reinterpret_cast<const uint64_t*>(ticket.data())[1];
+        if (ticket.size() < kSteamIdTicketMinimumSize) {
+            return 0;
+        }
+        return ReadLe64(ticket, kAppTicketSteamIdOffset);
     }
 
     bool WriteAppOwnershipTicket(AppId_t appId, const std::vector<uint8_t>& data)
@@ -176,7 +206,7 @@ namespace {
             return false;
         }
 
-        const uint32 embeddedAppId = *reinterpret_cast<const uint32*>(data.data() + kAppTicketAppIdOffset);
+        const uint32 embeddedAppId = ReadLe32(data, kAppTicketAppIdOffset);
         if (embeddedAppId != appId) {
             LOG_WARN("CaptureServerAppTicket: AppId {} response embeds AppId {}, skip",
                      appId, embeddedAppId);
@@ -196,7 +226,9 @@ namespace {
             return false;
         }
 
-        if (!WriteAppOwnershipTicket(appId, data)) return false;
+        if (!WriteAppOwnershipTicket(appId, data)) {
+            return false;
+        }
         WriteSteamID(appId, steamId);
         TicketAuthority::Invalidate(appId);
         LOG_INFO("CaptureServerAppTicket: AppId {} captured real ticket ({} bytes, steamid={})",

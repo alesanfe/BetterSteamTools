@@ -2,7 +2,16 @@
 #include "HookMacros.h"
 #include "dllmain.h"
 #include "Utils/Tickets/TicketAuthority.h"
+#include "Utils/Config/LuaConfig.h"
+#include "Utils/Logging/Log.h"
+#include "Steam/Types.h"
+
+#include <cstddef>
+#include <cstring>
+#include <format>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace {
 
@@ -26,7 +35,7 @@ namespace {
         // fallback can later search for any available source ticket.
         if (eConfigStore == k_EConfigStoreUserLocal) {
             const std::string kAppticketPrefix = "apptickets\\";
-            if (name.rfind(kAppticketPrefix, 0) == 0) {
+            if (name.starts_with(kAppticketPrefix)) {
                 const std::string rest = name.substr(kAppticketPrefix.size());
                 if (!rest.empty() && rest.find_first_not_of("0123456789") == std::string::npos) {
                     g_seenAppTicketIds.insert(static_cast<AppId_t>(std::stoul(rest)));
@@ -40,19 +49,21 @@ namespace {
         // IPC path would serve.
         if (eConfigStore == k_EConfigStoreUserLocal) {
             const std::string kAppticketPrefix = "apptickets\\";
-            if (name.rfind(kAppticketPrefix, 0) == 0) {
+            if (name.starts_with(kAppticketPrefix)) {
                 const std::string tail = name.substr(kAppticketPrefix.size());
                 if (!tail.empty() && tail.find('\\') == std::string::npos) {
                     const int32 cached = oConfigStoreGetBinary(pObject, eConfigStore,
                         KeyName, Key, KeySize);
-                    if (cached > 0) return cached;
+                    if (cached > 0) {
+                        return cached;
+                    }
 
                     AppId_t appId = 0;
                     try { appId = static_cast<AppId_t>(std::stoul(tail)); } catch (...) { appId = 0; }
                     if (appId != 0 && LuaConfig::HasDepot(appId, false)) {
                         const TicketAuthority::Decision decision = TicketAuthority::Resolve(appId);
                         if (decision.servable && !decision.bytes.empty()) {
-                            if (Key && decision.bytes.size() <= static_cast<size_t>(KeySize)) {
+                            if (Key != nullptr && decision.bytes.size() <= static_cast<size_t>(KeySize)) {
                                 memcpy(Key, decision.bytes.data(), decision.bytes.size());
                                 LOG_DECRYPTIONKEY_INFO("Served appticket for AppId {} from {} ({} bytes)",
                                                        appId, TicketAuthority::ToString(decision.provenance),

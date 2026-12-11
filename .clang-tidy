@@ -14,10 +14,12 @@ Checks: 'clang-analyzer-*,bugprone-*,cert-*,concurrency-*,cppcoreguidelines-*,
 #     the established project standard across every header.
 WarningsAsErrors: ''
 # Win32 umbrella headers: include-cleaner cannot model windows.h and demands
-# per-function headers (winbase.h...) that are not meant to be included
-# directly. Every Win32-heavy TU in the project hits this noise; ignoring the
-# umbrella keeps the check valuable for standard-library includes.
+# per-function SDK headers (winbase.h, memoryapi.h...) that are not meant to be
+# included directly. Ignore the Windows SDK leaf sets below the umbrella as well;
+# CI's older LLVM only matches the physical path, and both separator styles must
+# be accepted. ost_log_macros.h is generated and is intentionally consumed only
+# through Log.h.
 CheckOptions:
-  misc-include-cleaner.IgnoreHeaders: 'windows\.h;Windows\.h'
+  misc-include-cleaner.IgnoreHeaders: 'windows\.h;Windows\.h;ost_log_macros\.h;.*[/\\]um[/\\].*;.*[/\\]shared[/\\].*;.*api.*\.h;.*apiset\.h;[Ww]in.*\.h;.*def\.h;.*base\.h;basetsd\.h;excpt\.h;processenv\.h;.*types\.h;guiddef\.h;sal\.h;specstrings\.h;driverspecs\.h;no_sal2\.h;pshpack.*\.h;poppack\.h'
 
 HeaderFileExtensions: [h, hpp, hh]

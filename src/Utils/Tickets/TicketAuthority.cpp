@@ -89,7 +89,9 @@ namespace {
 
     uint32 EmbeddedAppId(const std::vector<uint8_t>& blob)
     {
-        if (blob.size() < AppTicket::kAppTicketAppIdOffset + sizeof(uint32)) return 0;
+        if (blob.size() < AppTicket::kAppTicketAppIdOffset + sizeof(uint32)) {
+            return 0;
+        }
         return *reinterpret_cast<const uint32*>(blob.data() + AppTicket::kAppTicketAppIdOffset);
     }
 
@@ -104,11 +106,21 @@ namespace {
         }
 
         EUniverse universe = k_EUniverseInvalid;
-        if (universeName == L"Public")        universe = k_EUniversePublic;
-        else if (universeName == L"Beta")     universe = k_EUniverseBeta;
-        else if (universeName == L"Internal") universe = k_EUniverseInternal;
-        else if (universeName == L"Dev")      universe = k_EUniverseDev;
-        if (universe == k_EUniverseInvalid) return 0;
+        if (universeName == L"Public") {
+            universe = k_EUniversePublic;
+        }
+        else if (universeName == L"Beta") {
+            universe = k_EUniverseBeta;
+        }
+        else if (universeName == L"Internal") {
+            universe = k_EUniverseInternal;
+        }
+        else if (universeName == L"Dev") {
+            universe = k_EUniverseDev;
+        }
+        if (universe == k_EUniverseInvalid) {
+            return 0;
+        }
 
         CSteamID steamId;
         steamId.Set(accountId, universe, k_EAccountTypeIndividual);
@@ -186,7 +198,9 @@ namespace {
     bool TryStoredLocked(AppId_t appId, Entry& entry, std::vector<uint8_t>& storedRaw)
     {
         std::vector<uint8_t> stored = AppTicket::GetAppOwnershipTicketFromCredentialStore(appId);
-        if (stored.empty()) return false;
+        if (stored.empty()) {
+            return false;
+        }
 
         const uint32 embedded = EmbeddedAppId(stored);
         if (!AppTicket::IsUsableForgeSourceTicket(stored)) {
@@ -220,9 +234,13 @@ namespace {
     {
         std::vector<Candidate> candidates;
         auto add = [&](BaseKind kind, AppId_t app, int rank, const char* name) {
-            if (app == 0 || app == appId) return;
+            if (app == 0 || app == appId) {
+                return;
+            }
             for (const Candidate& existing : candidates)
-                if (existing.kind == kind && existing.appId == app) return;
+                if (existing.kind == kind && existing.appId == app) {
+                    return;
+                }
             candidates.push_back(Candidate{ kind, app, rank, name });
         };
 
@@ -234,7 +252,9 @@ namespace {
             const std::vector<AppId_t> managed = LuaConfig::GetAllDepotIds();
             size_t added = 0;
             for (AppId_t app : managed) {
-                if (added >= kMaxLuaCandidates) break;
+                if (added >= kMaxLuaCandidates) {
+                    break;
+                }
                 add(BaseKind::ConfigStore, app, 0, "lua");
                 ++added;
             }
@@ -260,7 +280,9 @@ namespace {
 
         std::stable_sort(candidates.begin(), candidates.end(),
                          [](const Candidate& a, const Candidate& b) {
-                             if (a.rank != b.rank) return a.rank < b.rank;
+                             if (a.rank != b.rank) {
+                                 return a.rank < b.rank;
+                             }
                              return a.appId < b.appId;   // deterministic tie-break
                          });
         return candidates;
@@ -280,8 +302,12 @@ namespace {
                        bool requireMatch, uint64 localSteamId)
     {
         std::vector<uint8_t> base;
-        if (!ReadBase(candidate.kind, candidate.appId, base)) return false;
-        if (!AppTicket::IsUsableForgeSourceTicket(base)) return false;
+        if (!ReadBase(candidate.kind, candidate.appId, base)) {
+            return false;
+        }
+        if (!AppTicket::IsUsableForgeSourceTicket(base)) {
+            return false;
+        }
 
         const uint64 baseSteamId = AppTicket::ExtractSteamIdFromTicketBytes(base);
         if (requireMatch && !BaseMatchesIdentity(entry, baseSteamId, localSteamId)) {
@@ -291,7 +317,9 @@ namespace {
         }
 
         std::vector<uint8_t> forged = AppTicket::ForgeFromSource(appId, base);
-        if (forged.empty()) return false;
+        if (forged.empty()) {
+            return false;
+        }
 
         Decision& d = entry.decision;
         d.servable        = true;
@@ -331,7 +359,9 @@ namespace {
     {
         const uint64 existingSteamId = entry.identity.known ? entry.identity.steamId : 0;
         auto fetched = EticketClient::FetchTickets(appId, {}, existingSteamId);
-        if (!fetched || !AppTicket::IsUsableForgeSourceTicket(fetched->ownership)) return false;
+        if (!fetched || !AppTicket::IsUsableForgeSourceTicket(fetched->ownership)) {
+            return false;
+        }
 
         Decision& d = entry.decision;
         d.servable        = true;
@@ -402,7 +432,9 @@ namespace {
         if (g_lastGoodBase.has_value()) {
             const Candidate cached{ g_lastGoodBase->kind, g_lastGoodBase->appId, 0, "cached" };
             served = TryBaseLocked(appId, entry, cached, false, localSteamId);
-            if (served) d.reason = "forged from base that already worked this session";
+            if (served) {
+                d.reason = "forged from base that already worked this session";
+            }
         }
 
         if (!served) {
@@ -420,12 +452,16 @@ namespace {
                 // active-user key is unavailable): mirror the historical behavior.
                 served = ForgeLocked(appId, entry, candidates, true, localSteamId);
             }
-            if (served) return entry;
+            if (served) {
+                return entry;
+            }
         } else {
             return entry;
         }
 
-        if (TryBackendLocked(appId, entry)) return entry;
+        if (TryBackendLocked(appId, entry)) {
+            return entry;
+        }
 
         // Closing rung: the requested app's own stored bytes failed validation,
         // but an empty answer guarantees the launch failure while a served one
@@ -507,7 +543,7 @@ Decision Resolve(AppId_t appId)
     // dropping their own lock, so this order can never deadlock.
     const Config::TicketPolicy policy = Config::GetTicketPolicy();
 
-    std::lock_guard lock(g_mutex);
+    const std::scoped_lock lock{g_mutex};
     if (auto it = g_entries.find(appId); it != g_entries.end()) {
         return it->second.decision;
     }
@@ -524,7 +560,7 @@ void NoteImport(AppId_t appId, ImportKind kind, const std::vector<uint8_t>& blob
     const uint64 local = ActiveAccountSteamId();
 
     {
-        std::lock_guard lock(g_mutex);
+        const std::scoped_lock lock{g_mutex};
         ImportNote& note = g_imports[appId];
 
         if (kind == ImportKind::AppTicket) {
@@ -574,9 +610,11 @@ uint64 IdentityToReport(AppId_t appId)
 
     Entry entry;
     {
-        std::lock_guard lock(g_mutex);
+        const std::scoped_lock lock{g_mutex};
         auto it = g_entries.find(appId);
-        if (it == g_entries.end()) return 0;
+        if (it == g_entries.end()) {
+            return 0;
+        }
         entry = it->second;
     }
 
@@ -593,19 +631,21 @@ uint64 IdentityToReport(AppId_t appId)
     // Reporting the signed-in account as a "spoof" would be a no-op; keep the
     // real identity in that case.
     const uint64 local = ActiveAccountSteamId();
-    if (report != 0 && local != 0 && report == local) return 0;
+    if (report != 0 && local != 0 && report == local) {
+        return 0;
+    }
     return report;
 }
 
 void Invalidate(AppId_t appId)
 {
-    std::lock_guard lock(g_mutex);
+    const std::scoped_lock lock{g_mutex};
     g_entries.erase(appId);
 }
 
 void Reset()
 {
-    std::lock_guard lock(g_mutex);
+    const std::scoped_lock lock{g_mutex};
     g_entries.clear();
     g_lastGoodBase.reset();
     g_imports.clear();

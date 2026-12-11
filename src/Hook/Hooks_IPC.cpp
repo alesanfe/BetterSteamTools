@@ -5,8 +5,17 @@
 #include "HookMacros.h"
 #include "Hooks_Misc.h"
 #include "Pipe/PipeManager.h"
+#include "Steam/Structs.h"
+#include "Steam/Types.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/Support/FnvHash.h"
 #include "Utils/SteamMetadata/IPCLoader.h"
+
+#include <format>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
 
@@ -44,7 +53,9 @@ namespace {
 
     static ResolvedHandler* FindHandler(EIPCInterface iface, uint32 funcHash) {
         for (auto& e : g_Handlers) {
-            if (e.interfaceID == iface && e.funcHash == funcHash) return &e;
+            if (e.interfaceID == iface && e.funcHash == funcHash) {
+                return &e;
+            }
         }
         return nullptr;
     }
@@ -67,23 +78,35 @@ namespace {
     {
         IPCDispatch dispatch{};
         dispatch.pipe = GetPipe(pServer, hSteamPipe);
-        if (!dispatch.pipe) return dispatch;
+        if (!dispatch.pipe) {
+            return dispatch;
+        }
 
         // We only care about InterfaceCall messages
         IPCMessages::IPCRequest request{pRead};
-        if (!request.ok()) return dispatch;
-        if (request.command() != EIPCCommand::InterfaceCall) return dispatch;
+        if (!request.ok()) {
+            return dispatch;
+        }
+        if (request.command() != EIPCCommand::InterfaceCall) {
+            return dispatch;
+        }
 
         // Ignore calls when appId is not resolved or not in Lua config
-        if (!LuaConfig::HasDepot(Hooks_Misc::ResolveAppId())) return dispatch;
+        if (!LuaConfig::HasDepot(Hooks_Misc::ResolveAppId())) {
+            return dispatch;
+        }
 
         // Parse out the interface call header to find the handler
         IPCMessages::IPCInterfaceCall call{request.body()};
-        if (!call.ok()) return dispatch;
+        if (!call.ok()) {
+            return dispatch;
+        }
 
         // Lookup handler by interface ID + method hash
         dispatch.handler = FindHandler(call.interfaceID(), call.funcHash());
-        if (!dispatch.handler) return dispatch;
+        if (!dispatch.handler) {
+            return dispatch;
+        }
 
         LOG_IPC_TRACE("Resolved IPC handler: {}", dispatch.DebugString());
         return dispatch;
@@ -92,12 +115,18 @@ namespace {
     static void HandleHandshake(void* pServer, HSteamPipe hSteamPipe,CUtlBuffer* pRead)
     {
         IPCMessages::IPCRequest request{pRead};
-        if (!request.ok()|| request.command() != EIPCCommand::Handshake) return;
+        if (!request.ok()|| request.command() != EIPCCommand::Handshake) {
+            return;
+        }
         IPCMessages::IPCHandshakeReq handshake{request.body()};
-        if(!handshake.ok()) return;
+        if(!handshake.ok()) {
+            return;
+        }
 
         CPipeClient* pipe = GetPipe(pServer, hSteamPipe);
-        if (!pipe) return;
+        if (!pipe) {
+            return;
+        }
         // set client PID 
         pipe->m_clientPID = handshake.pid();
 
@@ -108,11 +137,17 @@ namespace {
     // Detect the first SteamNetworkingSockets call (interface 46) so GetAppID can
     // flip to 480 for P2P games. Skipped once already seen or when not in onlinefix.
     static void DetectNetworkingSockets(CUtlBuffer* pRead) {
-        if (!Hooks_Misc::IsOnlineFixActive() || Hooks_Misc::ShouldReportOnlineFixAppId()) return;
+        if (!Hooks_Misc::IsOnlineFixActive() || Hooks_Misc::ShouldReportOnlineFixAppId()) {
+            return;
+        }
         IPCMessages::IPCRequest request{pRead};
-        if (!request.ok() || request.command() != EIPCCommand::InterfaceCall) return;
+        if (!request.ok() || request.command() != EIPCCommand::InterfaceCall) {
+            return;
+        }
         IPCMessages::IPCInterfaceCall call{request.body()};
-        if (!call.ok()) return;
+        if (!call.ok()) {
+            return;
+        }
         if (call.interfaceID() == EIPCInterface::IClientNetworkingSocketsSerialized)
             Hooks_Misc::NotifyNetworkingSocketsUsed();
     }
@@ -126,7 +161,9 @@ namespace {
 
         IPCDispatch dispatch = ResolveDispatch(pServer, hSteamPipe, pRead);
         // If we didn't find a handler for this message, just pass through to the original function.
-        if(!dispatch.enabled()) return oIPCProcessMessage(pServer, hSteamPipe, pRead, pWrite);
+        if(!dispatch.enabled()) {
+            return oIPCProcessMessage(pServer, hSteamPipe, pRead, pWrite);
+        }
 
         // If we did find a handler, run the pre-handler
         if (dispatch.handler->pre)
@@ -146,9 +183,9 @@ namespace {
     // with and keep calling the legacy 1-arg ownership-ticket variant,
     // funcHash 0xC7E71244. The wire layout is identical to the current method:
     // unAppID + cbMaxTicket in, ticket buffer + app/steam/signature fields out.
-    static void RegisterLegacyAliases() {
+    void RegisterLegacyAliases() {
         constexpr uint32 kLegacyOwnershipTicketHash = 0xC7E71244;
-        static constexpr char kOwnerName[] = "IClientUser::GetAppOwnershipTicketExtendedData";
+        constexpr std::string_view kOwnerName = "IClientUser::GetAppOwnershipTicketExtendedData";
 
         const ResolvedHandler* source = nullptr;
         for (const ResolvedHandler& handler : g_Handlers) {
@@ -157,8 +194,12 @@ namespace {
                 break;
             }
         }
-        if (!source) return;
-        if (FindHandler(source->interfaceID, kLegacyOwnershipTicketHash)) return;
+        if (source == nullptr) {
+            return;
+        }
+        if (FindHandler(source->interfaceID, kLegacyOwnershipTicketHash) != nullptr) {
+            return;
+        }
 
         ResolvedHandler alias = *source;
         alias.funcHash = kLegacyOwnershipTicketHash;

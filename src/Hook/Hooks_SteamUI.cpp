@@ -5,17 +5,29 @@
 #include "dllmain.h"
 #include "steam_messages.pb.h"
 #include "Utils/HookSupport/VehCommon.h"
+#include "Utils/SteamMetadata/PatternLoader.h"
 #include "Utils/SteamMetadata/SteamDiagnostics.h"
+#include "OSTPlatform/include/Detour.h"
+#include "Steam/Enums.h"
+#include "Steam/Structs.h"
+#include "Steam/Types.h"
+#include "Utils/Config/LuaConfig.h"
+#include "Utils/Logging/Log.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <mutex>
 #include <set>
+#include <string.h>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <wchar.h>
 #include <windows.h>
 
 namespace
@@ -35,7 +47,9 @@ namespace
     }
 
     static bool IsSteamClientPath(const char* path) {
-        if (!path) return false;
+        if (!path) {
+            return false;
+        }
         std::string_view fn = ExtractFileName(path);
         switch (fn.size()) {
         case 17: return _strnicmp(fn.data(), "steamclient64.dll", 17) == 0;
@@ -47,7 +61,9 @@ namespace
     }
 
     static bool IsSteamClientPathW(const wchar_t* path) {
-        if (!path) return false;
+        if (!path) {
+            return false;
+        }
         std::wstring_view fn = ExtractFileNameW(path);
         switch (fn.size()) {
         case 17: return _wcsnicmp(fn.data(), L"steamclient64.dll", 17) == 0;
@@ -203,7 +219,7 @@ namespace
 
     inline void ApplyFakeOwnership(CSteamApp* pApp, AppId_t appId)
     {
-        if (pApp->OwnershipFlags & k_EAppOwnershipFlags_LicenseLocked)
+        if ((pApp->OwnershipFlags & k_EAppOwnershipFlags_LicenseLocked) != 0)
         {
             pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(
                 pApp->OwnershipFlags & ~k_EAppOwnershipFlags_LicenseLocked);
@@ -215,8 +231,10 @@ namespace
                 k_EAppOwnershipFlags_OwnsLicense |
                 k_EAppOwnershipFlags_LicensePermanent);
         }
-        const uint32_t t = LuaConfig::GetPurchaseTime(appId);
-        if (t) pApp->PurchasedTime = t;
+        const uint32_t purchaseTime = LuaConfig::GetPurchaseTime(appId);
+        if (purchaseTime != 0) {
+            pApp->PurchasedTime = purchaseTime;
+        }
     }
 
     // Apps currently downloading/updating (AppStateFlags UpdateRunning/Started).
@@ -234,9 +252,13 @@ namespace
             const bool active = (pApp->AppStateFlags &
                 (k_EAppStateUpdateRunning | k_EAppStateUpdateStarted)) != 0;
             {
-                std::lock_guard<std::mutex> lock(g_activeDlMutex);
-                if (active) g_activeDl.insert(pApp->nAppID);
-                else        g_activeDl.erase(pApp->nAppID);
+                const std::scoped_lock<std::mutex> lock{g_activeDlMutex};
+                if (active) {
+                    g_activeDl.insert(pApp->nAppID);
+                }
+                else {
+                    g_activeDl.erase(pApp->nAppID);
+                }
             }
 
             if (LuaConfig::HasDepot(pApp->nAppID, false))
@@ -287,14 +309,15 @@ namespace
     {
         std::vector<AppId_t> batch;
         {
-            std::lock_guard<std::mutex> lock(g_removalMutex);
+            const std::scoped_lock<std::mutex> lock{g_removalMutex};
             if (g_pendingAdditions.empty()) {
                 g_hasPendingAdditions.store(false, std::memory_order_release);
                 return;
             }
-            const size_t n = (std::min)(g_pendingAdditions.size(), kMaxAdditionsPerFrame);
-            batch.assign(g_pendingAdditions.begin(), g_pendingAdditions.begin() + n);
-            g_pendingAdditions.erase(g_pendingAdditions.begin(), g_pendingAdditions.begin() + n);
+            const size_t batchSize = (std::min)(g_pendingAdditions.size(), kMaxAdditionsPerFrame);
+            const auto batchEnd = std::next(g_pendingAdditions.begin(), static_cast<std::ptrdiff_t>(batchSize));
+            batch.assign(g_pendingAdditions.begin(), batchEnd);
+            g_pendingAdditions.erase(g_pendingAdditions.begin(), batchEnd);
         }
 
         const auto now = std::chrono::steady_clock::now();
@@ -306,18 +329,18 @@ namespace
             // Only touch apps steamui already knows (its CSteamApp table is
             // built from appinfo). Never bCreate: that creates empty entries
             // without appinfo and was the crash source this channel avoids.
-            CSteamApp* pApp = oGetAppByID(g_pController, appId, false);
-            if (!pApp)
+            CSteamApp* steamApp = oGetAppByID(g_pController, appId, false);
+            if (steamApp == nullptr)
             {
-                std::lock_guard<std::mutex> lock(g_removalMutex);
-                const auto it = g_additionFirstSeen.find(appId);
-                if (it == g_additionFirstSeen.end())
+                const std::scoped_lock<std::mutex> lock{g_removalMutex};
+                const auto firstSeen = g_additionFirstSeen.find(appId);
+                if (firstSeen == g_additionFirstSeen.end())
                 {
                     g_additionFirstSeen.emplace(appId, now);
                     g_pendingAdditions.push_back(appId);
                     ++retry;
                 }
-                else if (now - it->second < kAdditionGracePeriod)
+                else if (now - firstSeen->second < kAdditionGracePeriod)
                 {
                     g_pendingAdditions.push_back(appId);
                     ++retry;
@@ -328,18 +351,18 @@ namespace
                                      "(not an app id, or appinfo never loaded it)",
                                      appId,
                                      std::chrono::duration_cast<std::chrono::seconds>(
-                                         now - it->second).count());
-                    g_additionFirstSeen.erase(it);
+                                         now - firstSeen->second).count());
+                    g_additionFirstSeen.erase(firstSeen);
                     ++gaveUp;
                 }
                 continue;
             }
 
             {
-                std::lock_guard<std::mutex> lock(g_removalMutex);
+                const std::scoped_lock<std::mutex> lock{g_removalMutex};
                 g_additionFirstSeen.erase(appId);
             }
-            ApplyFakeOwnership(pApp, appId);
+            ApplyFakeOwnership(steamApp, appId);
             // AddedOrCreated is "this app just appeared"; AppInfoOrConfig only
             // updates an existing entry and leaves newly added uninstalled apps
             // invisible.
@@ -351,18 +374,19 @@ namespace
         {
             // Keep the atomic in the same critical section: QueueAdditions can
             // race this drain from the file-watcher thread.
-            std::lock_guard<std::mutex> lock(g_removalMutex);
+            const std::scoped_lock<std::mutex> lock{g_removalMutex};
             remaining = g_pendingAdditions.size();
             g_hasPendingAdditions.store(remaining != 0, std::memory_order_release);
         }
 
-        if (pushed || gaveUp)
+        if (pushed != 0 || gaveUp != 0) {
             LOG_STEAMUI_INFO("RunFrame: pushed {} app(s) into the library overview "
                              "({} queued for retry, {} gave up, {} pending)",
                              pushed, retry, gaveUp, remaining);
-        else if (retry)
+        } else if (retry != 0) {
             LOG_STEAMUI_DEBUG("RunFrame: appinfo not ready, {} app(s) queued for retry ({} pending)",
                               retry, remaining);
+        }
     }
 
     // A full rebuild never lists removed_appid for apps still in the map
@@ -371,13 +395,15 @@ namespace
               CAppOverview_Change *pChange, void *optionalCallbackSlot)
     {
         oBuildCompleteAppOverviewChange(pController, pChange, optionalCallbackSlot);
-        std::lock_guard<std::mutex> lock(g_removalMutex);
-        if (g_removedAppIds.empty()) return;
+        const std::scoped_lock<std::mutex> lock{g_removalMutex};
+        if (g_removedAppIds.empty()) {
+            return;
+        }
 
         // Clear only after this batch was actually appended. Keeping removed
         // ids forever makes every later full rebuild carry a removal marker,
         // which causes Steam to ignore additions in the same change set.
-        if (pChange && oRepeatedFieldUint32_Add)
+        if (pChange != nullptr && oRepeatedFieldUint32_Add != nullptr)
         {
             auto* field = pChange->mutable_removed_appid();
             for (AppId_t appId : g_removedAppIds) {
@@ -395,14 +421,15 @@ namespace
     {
         if (CAPTURE_READY(GetAppByID) && CAPTURE_READY(MarkAppChange))
         {
-            if (g_hasPendingAdditions.load(std::memory_order_acquire))
+            if (g_hasPendingAdditions.load(std::memory_order_acquire)) {
                 DrainAdditions();
+            }
 
             if (g_hasPendingRemovals.load(std::memory_order_acquire))
             {
                 std::vector<AppId_t> draining;
                 {
-                    std::lock_guard<std::mutex> lock(g_removalMutex);
+                    const std::scoped_lock<std::mutex> lock{g_removalMutex};
                     draining.swap(g_pendingRemovals);
                     g_hasPendingRemovals.store(false, std::memory_order_release);
                 }
@@ -416,11 +443,12 @@ namespace
                             LOG_STEAMUI_DEBUG("RunFrame: appId {} still has a real license, skipping removal", appId);
                             continue;
                         }
-                        if (CSteamApp *pApp = oGetAppByID(g_pController, appId, false))
+                        CSteamApp* steamApp = oGetAppByID(g_pController, appId, false);
+                        if (steamApp != nullptr)
                         {
                             // Only remove from the library if it's not already uninstalled
-                            pApp->OwnershipFlags = k_EAppOwnershipFlags_None;
-                            if (pApp->AppStateFlags == k_EAppStateUninstalled) {
+                            steamApp->OwnershipFlags = k_EAppOwnershipFlags_None;
+                            if (steamApp->AppStateFlags == k_EAppStateUninstalled) {
                                 uninstalledAppIds.push_back(appId);
                             }
 
@@ -431,7 +459,7 @@ namespace
                         }
                     }
                     if (!uninstalledAppIds.empty()) {
-                        std::lock_guard<std::mutex> lock(g_removalMutex);
+                        const std::scoped_lock<std::mutex> lock{g_removalMutex};
                         for (AppId_t appId : uninstalledAppIds) {
                             g_removedAppIds.insert(appId);
                         }
@@ -447,26 +475,30 @@ namespace
             {
                 std::vector<AppId_t> reeval;
                 {
-                    std::lock_guard<std::mutex> lock(g_reevalMutex);
-                    for (AppId_t appId : g_pendingReeval)
-                        if (g_reevalAttempts[appId] < kMaxReeval)
+                    const std::scoped_lock<std::mutex> lock{g_reevalMutex};
+                    for (AppId_t appId : g_pendingReeval) {
+                        if (g_reevalAttempts[appId] < kMaxReeval) {
                             reeval.push_back(appId);
+                        }
+                    }
                     // Clear the queue; a still-bad app is re-queued by the guard,
                     // a capped-out one is intentionally dropped.
                     g_pendingReeval.clear();
                 }
                 for (AppId_t appId : reeval)
                 {
-                    int n;
+                    int attempt;
                     {
-                        std::lock_guard<std::mutex> lock(g_reevalMutex);
-                        n = ++g_reevalAttempts[appId];
+                        const std::scoped_lock<std::mutex> lock{g_reevalMutex};
+                        attempt = ++g_reevalAttempts[appId];
                     }
                     oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AppInfoOrConfig);
                     LOG_STEAMUI_DEBUG("[reeval] MarkAppChange app {} (attempt {}/{})",
-                                      appId, n, kMaxReeval);
+                                      appId, attempt, kMaxReeval);
                 }
-                if (!reeval.empty()) g_lastReeval = now;
+                if (!reeval.empty()) {
+                    g_lastReeval = now;
+                }
             }
         }
         return oCSteamUIAppControllerRunFrame(pController);
@@ -489,7 +521,7 @@ namespace Hooks_SteamUI
         // builder, which passes a different third argument (not a CSteamApp).
         void* fillOverview = PatternLoader::FindPattern(ui_hModule, "FillInAppOverview");
         void* buildOverview = PatternLoader::FindPattern(ui_hModule, "BuildCompleteAppOverviewChange");
-        const bool conflictingOverviewHooks = fillOverview && fillOverview == buildOverview;
+        const bool conflictingOverviewHooks = fillOverview != nullptr && fillOverview == buildOverview;
         if (conflictingOverviewHooks) {
             LOG_WARN("SteamUI: FillInAppOverview and BuildCompleteAppOverviewChange resolve to the same address; skipping the date-added hook");
             SteamDiagnostics::ShowWarning(
@@ -512,10 +544,18 @@ namespace Hooks_SteamUI
         // These are plain system detours, attached once and idempotently.
         if (!g_systemHooksAttached) {
             bool ok = true;
-            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleA), reinterpret_cast<void*>(hkGetModuleHandleA))) ok = false;
-            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleW), reinterpret_cast<void*>(hkGetModuleHandleW))) ok = false;
-            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleExA), reinterpret_cast<void*>(hkGetModuleHandleExA))) ok = false;
-            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleExW), reinterpret_cast<void*>(hkGetModuleHandleExW))) ok = false;
+            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleA), reinterpret_cast<void*>(hkGetModuleHandleA))) {
+                ok = false;
+            }
+            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleW), reinterpret_cast<void*>(hkGetModuleHandleW))) {
+                ok = false;
+            }
+            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleExA), reinterpret_cast<void*>(hkGetModuleHandleExA))) {
+                ok = false;
+            }
+            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oGetModuleHandleExW), reinterpret_cast<void*>(hkGetModuleHandleExW))) {
+                ok = false;
+            }
             if (ok) {
                 sysAttached = true;
             } else {
@@ -534,7 +574,7 @@ namespace Hooks_SteamUI
         // Queued additions/removals only make sense while this hook instance is
         // driving the UI thread; do not leak them into a hot-reloaded install.
         {
-            std::lock_guard<std::mutex> lock(g_removalMutex);
+            const std::scoped_lock<std::mutex> lock{g_removalMutex};
             g_pendingAdditions.clear();
             g_additionFirstSeen.clear();
             g_pendingRemovals.clear();
@@ -547,10 +587,18 @@ namespace Hooks_SteamUI
         UNHOOK_BEGIN();
         if (g_systemHooksAttached) {
             bool ok = true;
-            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleA), reinterpret_cast<void*>(hkGetModuleHandleA))) ok = false;
-            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleW), reinterpret_cast<void*>(hkGetModuleHandleW))) ok = false;
-            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleExA), reinterpret_cast<void*>(hkGetModuleHandleExA))) ok = false;
-            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleExW), reinterpret_cast<void*>(hkGetModuleHandleExW))) ok = false;
+            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleA), reinterpret_cast<void*>(hkGetModuleHandleA))) {
+                ok = false;
+            }
+            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleW), reinterpret_cast<void*>(hkGetModuleHandleW))) {
+                ok = false;
+            }
+            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleExA), reinterpret_cast<void*>(hkGetModuleHandleExA))) {
+                ok = false;
+            }
+            if (!OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleExW), reinterpret_cast<void*>(hkGetModuleHandleExW))) {
+                ok = false;
+            }
             if (ok) {
                 sysDetached = true;
             } else {
@@ -570,7 +618,7 @@ namespace Hooks_SteamUI
 
     void QueueRemoval(AppId_t appId)
     {
-        std::lock_guard<std::mutex> lock(g_removalMutex);
+        const std::scoped_lock<std::mutex> lock{g_removalMutex};
         // A lua removal also cancels a still-pending library addition.
         std::erase(g_pendingAdditions, appId);
         g_additionFirstSeen.erase(appId);
@@ -581,7 +629,7 @@ namespace Hooks_SteamUI
 
     void CancelRemoval(AppId_t appId)
     {
-        std::lock_guard<std::mutex> lock(g_removalMutex);
+        const std::scoped_lock<std::mutex> lock{g_removalMutex};
         std::erase(g_pendingRemovals, appId);
         g_removedAppIds.erase(appId);
         if (g_pendingRemovals.empty()) {
@@ -591,17 +639,20 @@ namespace Hooks_SteamUI
 
     void QueueAdditions(const std::vector<AppId_t>& appIds)
     {
-        if (appIds.empty()) return;
-        std::lock_guard<std::mutex> lock(g_removalMutex);
-        for (AppId_t id : appIds)
+        if (appIds.empty()) {
+            return;
+        }
+        const std::scoped_lock<std::mutex> lock{g_removalMutex};
+        for (const AppId_t appId : appIds)
         {
-            if (std::ranges::find(g_pendingAdditions, id) == g_pendingAdditions.end())
-                g_pendingAdditions.push_back(id);
+            if (std::ranges::find(g_pendingAdditions, appId) == g_pendingAdditions.end()) {
+                g_pendingAdditions.push_back(appId);
+            }
             // Re-queueing restarts the appinfo grace window.
-            g_additionFirstSeen.erase(id);
+            g_additionFirstSeen.erase(appId);
             // An app queued for removal and added again is no longer a removal.
-            std::erase(g_pendingRemovals, id);
-            g_removedAppIds.erase(id);
+            std::erase(g_pendingRemovals, appId);
+            g_removedAppIds.erase(appId);
         }
         g_hasPendingAdditions.store(true, std::memory_order_release);
         g_hasPendingRemovals.store(!g_pendingRemovals.empty(), std::memory_order_release);
@@ -611,13 +662,13 @@ namespace Hooks_SteamUI
 
     void QueueReeval(AppId_t appId)
     {
-        std::lock_guard<std::mutex> lock(g_reevalMutex);
+        const std::scoped_lock<std::mutex> lock{g_reevalMutex};
         g_pendingReeval.insert(appId);
     }
 
     size_t ActiveDownloadCount()
     {
-        std::lock_guard<std::mutex> lock(g_activeDlMutex);
+        const std::scoped_lock<std::mutex> lock{g_activeDlMutex};
         return g_activeDl.size();
     }
 }
