@@ -36,6 +36,10 @@ endif()
 # libFuzzer brings its own main().
 option(OPENSTEAMTOOL_BUILD_FUZZ "Build libFuzzer harnesses (clang-cl only)" OFF)
 if(OPENSTEAMTOOL_BUILD_FUZZ)
+    # The fuzz target is configured before the Windows-only early return, so it
+    # must fetch its one header-only dependency itself on Linux runners.
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+    include(Tomlplusplus)
     add_executable(fuzz_pattern_parser
         tests/fuzz_pattern_parser.cpp
         OSTPlatform/Numbers.cpp
