@@ -3,6 +3,7 @@
 #include "HookMacros.h"
 #include "Utils/HookSupport/VehCommon.h"
 #include "dllmain.h"
+#include <atomic>
 #include <mutex>
 #include <unordered_set>
 
@@ -14,6 +15,13 @@ namespace {
     // On int3 hit, ctx->Rcx is stored to the named output variable.
     CAPTURE_THIS_FUNC(GetAppIDForCurrentPipe, AppId_t,      g_steamEngine,    void*);
     CAPTURE_THIS_FUNC(GetAppDataFromAppInfo,  int64,        g_pCAppInfoCache, void*, AppId_t, const char*, uint8*, int32);
+
+    // Most recent game appid recorded by SpawnProcess. Launching happens exactly
+    // once, so the value captured at that moment is authoritative; afterwards the
+    // pipe lookup in GetAppIDForCurrentPipe can still return 0 during the ticket
+    // verification window of wrapper-protected games (pipe not yet built), and
+    // callers that skip on 0 never recover. ResolveAppId falls back to this.
+    std::atomic<AppId_t> g_launchedAppId{0};
 
     // Assumes one game at a time.  Set by SpawnProcess VEH when -onlinefix
     // is detected; cleared when a non-onlinefix game launches.
@@ -35,6 +43,11 @@ namespace {
         CGameID* pGameID = VehCommon::GetArg<CGameID*>(ctx, 5);
         AppId_t appId = static_cast<AppId_t>(pGameID->AppID(true));
         const char* cmdLine = VehCommon::GetArg<const char*>(ctx, 3);
+
+        // Record every launch so ResolveAppId has a fallback when the pipe
+        // lookup has nothing to report yet.
+        if (appId != 0)
+            g_launchedAppId.store(appId, std::memory_order_relaxed);
 
         if (cmdLine && strstr(cmdLine, "-onlinefix"))
         {
@@ -170,7 +183,12 @@ namespace Hooks_Misc {
     
     AppId_t ResolveAppId() {
         if (g_OnlineFixRealAppId) return g_OnlineFixRealAppId;
-        return GetAppIDForCurrentPipeWrap();
+        const AppId_t piped = GetAppIDForCurrentPipeWrap();
+        if (piped != 0) return piped;
+        // Pipe lookup returns 0 while the game's pipe is not yet built — exactly
+        // the window in which wrapper-protected games verify their ticket. The
+        // launch-time value is authoritative in a one-game-at-a-time process.
+        return g_launchedAppId.load(std::memory_order_relaxed);
     }
 
     bool IsOnlineFixActive() {
