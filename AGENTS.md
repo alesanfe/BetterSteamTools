@@ -13,9 +13,14 @@
 - `fork`  = alesanfe/BetterSteamTools — all work lands here on `main`
 
 ## CI quirks — read before debugging "CI didn't run"
-- **Push events do NOT trigger workflows** on this fork (issue #2 — unresolved,
-  hypotheses exhausted: token has workflow scope, YAML valid, triggers correct).
-  Always `gh workflow run ci.yml --repo alesanfe/BetterSteamTools` after pushing.
+- **Fork-level Actions suspension RESOLVED (2026-12-04)**: issue #2's root cause was
+  GitHub's automatic fork suspension ("Workflows are not currently being run on this
+  fork due to the scale of GitHub Actions usage") — not token/YAML/triggers. Re-enabled
+  via the banner button (manual maintainer action required; no API exists). If CI
+  silently stops again, check the repo Actions page for that banner FIRST.
+  GitHub may re-suspend if usage scale stays high — static analysis (sequential
+  clang-tidy, 15-20 min) is the expensive leg. Fallback remains:
+  `gh workflow run ci.yml --repo alesanfe/BetterSteamTools` after pushing.
 - Dispatching a new run CANCELS any in-progress run of the same workflow
   (concurrency cancel-in-progress — intended, CI-004).
 - Runs take 5-25 min; Static analysis (sequential clang-tidy) is the long leg.
