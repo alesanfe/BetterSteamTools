@@ -192,13 +192,49 @@ jobs:
           $tidy = if ($cc) { Join-Path (Split-Path $cc) 'clang-tidy.exe' } else { 'clang-tidy' }
           if (-not (Test-Path $tidy)) { $tidy = 'clang-tidy' }
           Write-Output "clang-tidy: $tidy"
-          $files = (Get-Content build-lint\compile_commands.json -Raw | ConvertFrom-Json) |
+          $files = @((Get-Content build-lint\compile_commands.json -Raw | ConvertFrom-Json) |
                    Where-Object { $_.file -match '[/\\]src[/\\]' -and $_.file -notmatch '[/\\]\.deps[/\\]' } |
-                   ForEach-Object { $_.file } | Sort-Object -Unique
+                   ForEach-Object { $_.file } | Sort-Object -Unique)
           Write-Output "analyzing $($files.Count) project translation units"
           Remove-Item lint.log -ErrorAction SilentlyContinue
-          foreach ($f in $files) {
-            & $tidy -p build-lint "$f" 2>&1 | Out-File -FilePath lint.log -Append -Encoding utf8
+
+          # clang-tidy is the long pole of CI (75 TUs, ~10.5 min serial on windows-latest).
+          # Run independent TUs in parallel with one log per TU, then concatenate in input
+          # order so the artifact and the warning ratchet remain deterministic.
+          $buildDir = Join-Path $PWD 'build-lint'
+          $lintDir = Join-Path $PWD 'lint-tus'
+          Remove-Item $lintDir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $lintDir | Out-Null
+          $work = for ($i = 0; $i -lt $files.Count; $i++) {
+            [pscustomobject]@{ Index = $i; File = $files[$i] }
+          }
+          $results = @($work | ForEach-Object -Parallel {
+            $tidyExe = $using:tidy
+            $compileDb = $using:buildDir
+            $outDir = $using:lintDir
+            $log = Join-Path $outDir ('{0:D4}.log' -f $_.Index)
+            & $tidyExe -p $compileDb $_.File *> $log
+            [pscustomobject]@{ Index = $_.Index; File = $_.File; Log = $log; ExitCode = $LASTEXITCODE }
+          } -ThrottleLimit 4)
+
+          $out = [IO.File]::Create((Join-Path $PWD 'lint.log'))
+          try {
+            foreach ($r in @($results | Sort-Object Index)) {
+              if (Test-Path $r.Log) {
+                $bytes = [IO.File]::ReadAllBytes($r.Log)
+                $out.Write($bytes, 0, $bytes.Length)
+                if ($bytes.Length -gt 0 -and $bytes[$bytes.Length - 1] -ne 10) { $out.WriteByte(10) }
+              }
+            }
+          }
+          finally { $out.Dispose() }
+          $failed = @($results | Where-Object { $_.ExitCode -ne 0 })
+          if ($failed.Count -gt 0) {
+            Write-Output "clang-tidy process failures: $($failed.Count)/$($results.Count)"
+            $failed | Select-Object -First 10 | ForEach-Object {
+              Write-Output "  exit $($_.ExitCode): $($_.File)"
+            }
+            exit 1
           }
           # Ratchet measurement: UNIQUE project-attributed warnings. Dedupe by the full
           # normalized line — same file:line:col:check always yields identical text, and
