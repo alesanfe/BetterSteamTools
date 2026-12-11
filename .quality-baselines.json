@@ -2,7 +2,7 @@
   "recorded_at": "2026-12-03",
   "ci_run": "47102623221",
   "coverage": {
-    "method": "per-suite line-rate, OpenCppCoverage cobertura XML; denominator includes CRT headers — compare like-for-like only",
+    "method": "per-suite line-rate, OpenCppCoverage cobertura XML; denominator includes CRT headers â€” compare like-for-like only",
     "margin": 0.02,
     "suites": {
       "cov-lua_parse_tests.xml": {
@@ -24,10 +24,10 @@
     }
   },
   "clang_tidy": {
-    "warnings": 7840,
-    "method": "unique project-attributed warnings (file:line:col:check dedupe), curated config — trailing-return-type and avoid-pragma-once excluded as inverted-for-project",
-    "measured_run": "47153093166",
+    "warnings": 7180,
+    "method": "unique project-attributed warnings (file:line:col:check dedupe), curated config â€” trailing-return-type and avoid-pragma-once excluded as inverted-for-project",
+    "measured_run": "48895177090",
     "ratchet": true,
-    "note": "ceiling — re-recorded 2026-12-03 late with noise margin: identical code measured 7796/7814/7832 across runs 47168194050/47174584254/47162370776 (dedupe is nondeterministic under parallel header attribution, jitter ~0.5%). 7840 absorbs noise while still ratcheting real regressions; paydown below the noise floor is welcome but cannot be ratcheted exactly."
+    "note": "ceiling â€” re-recorded 2026-12-12 after paydown measured 7143 unique project warnings in run 48895177090. 7180 preserves the documented parallel-attribution noise margin (~0.5%) while ratcheting the real reduction from Windows SDK include-cleaner filtering and mechanical debt fixes."
   }
 }
