@@ -46,9 +46,27 @@ jobs:
           $seed2Text = '48 89 5C 24 ?? 57'
           [IO.File]::WriteAllBytes((Join-Path $PWD 'fuzz-corpus\seed1'), [Text.Encoding]::ASCII.GetBytes($seed1Text))
           [IO.File]::WriteAllBytes((Join-Path $PWD 'fuzz-corpus\seed2'), [Text.Encoding]::ASCII.GetBytes($seed2Text))
-          & .\build-fuzz\fuzz_pattern_parser.exe fuzz-corpus -max_total_time=300 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts\ 2>&1 | Tee-Object -FilePath fuzz-run.log | Select-Object -Last 15
-          Write-Output "fuzz exit code: $LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Capture a real dump if the Windows sanitizer/libFuzzer runtime breakpoints:
+          # libFuzzer only writes crash-* files for bugs it can attribute to an input,
+          # which leaves runtime deaths invisible otherwise. Ephemeral CI machine only.
+          $dumpDir = Join-Path $PWD 'fuzz-dumps'
+          New-Item -ItemType Directory -Force $dumpDir | Out-Null
+          try {
+            $dumpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\fuzz_pattern_parser.exe'
+            New-Item -Path $dumpKey -Force | Out-Null
+            Set-ItemProperty -Path $dumpKey -Name DumpFolder -Value $dumpDir
+            Set-ItemProperty -Path $dumpKey -Name DumpType -Value 2
+          } catch {
+            Write-Output "WER dump setup unavailable: $($_.Exception.Message)"
+          }
+          # Do not pipe the fuzzer through PowerShell objects: the pipe throttles a
+          # high-frequency stderr writer and obscures where the process actually died.
+          # cmd redirection is plain OS file output; print the tail after the process exits.
+          cmd /c ".\build-fuzz\fuzz_pattern_parser.exe fuzz-corpus -max_total_time=300 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts\ -print_final_stats=1 > fuzz-run.log 2>&1"
+          $fuzzExit = $LASTEXITCODE
+          Write-Output "fuzz exit code: $fuzzExit"
+          if (Test-Path fuzz-run.log) { Get-Content fuzz-run.log -Tail 25 }
+          if ($fuzzExit -ne 0) { exit $fuzzExit }
 
       - name: Upload fuzz artifacts
         if: always()
@@ -59,6 +77,7 @@ jobs:
             fuzz-artifacts/
             fuzz-run.log
             fuzz-corpus/
+            fuzz-dumps/
           retention-days: 14
 
   signer-vectors:
