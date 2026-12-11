@@ -14,9 +14,9 @@ concurrency:
 
 jobs:
   fuzz-pattern-parser:
-    name: Fuzz pattern parser (SEC-020)
+    name: Fuzz pattern parser Windows smoke (SEC-020)
     runs-on: windows-latest
-    continue-on-error: true  # harness maturity — flip to blocking once stable, like lint
+    continue-on-error: true  # informative only: Windows ASan/libFuzzer runtime breakpoints before input attribution
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,7 @@ jobs:
         shell: pwsh
         run: cmake --build build-fuzz --target fuzz_pattern_parser
 
-      - name: Fuzz for 5 minutes
+      - name: Windows smoke fuzz for 1 minute
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force fuzz-artifacts | Out-Null
@@ -62,7 +62,7 @@ jobs:
           # Do not pipe the fuzzer through PowerShell objects: the pipe throttles a
           # high-frequency stderr writer and obscures where the process actually died.
           # cmd redirection is plain OS file output; print the tail after the process exits.
-          cmd /c ".\build-fuzz\fuzz_pattern_parser.exe fuzz-corpus -max_total_time=300 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts\ -print_final_stats=1 > fuzz-run.log 2>&1"
+          cmd /c ".\build-fuzz\fuzz_pattern_parser.exe fuzz-corpus -max_total_time=60 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts\ -print_final_stats=1 > fuzz-run.log 2>&1"
           $fuzzExit = $LASTEXITCODE
           Write-Output "fuzz exit code: $fuzzExit"
           if (Test-Path fuzz-run.log) { Get-Content fuzz-run.log -Tail 25 }
@@ -83,7 +83,6 @@ jobs:
   fuzz-pattern-parser-linux:
     name: Fuzz pattern parser on Linux (SEC-020)
     runs-on: ubuntu-latest
-    continue-on-error: true  # first Linux validation run; flip to blocking once proven
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
