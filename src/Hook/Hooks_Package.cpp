@@ -191,7 +191,7 @@ namespace {
             if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) return;
             if (MarkLicenseAsChangedAndProcessUpdates())
                 LOG_PACKAGE_DEBUG("LicenseRetryDriver: re-triggered license processing (gen={})", gen);
-            delay = std::min(delay * 2, kLicenseRetryMax);
+            delay = (std::min)(delay * 2, kLicenseRetryMax);
         }
         if (g_licenseRetryGen.load(std::memory_order_acquire) != gen) return;
 
