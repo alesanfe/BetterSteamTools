@@ -1,6 +1,7 @@
 #include "Hooks_Decryption.h"
 #include "HookMacros.h"
 #include "dllmain.h"
+#include "Utils/Tickets/TicketAuthority.h"
 #include <string>
 
 namespace {
@@ -32,6 +33,43 @@ namespace {
                 }
             }
         }
+        // Expected shape: "apptickets\<AppId>". SteamDRM stubs that read the
+        // ticket from steamclient's local cache never emit the IPC ownership
+        // call, so the IPC/858 handlers cannot help them. A real cached ticket
+        // always wins; only a miss asks TicketAuthority for the same bytes the
+        // IPC path would serve.
+        if (eConfigStore == k_EConfigStoreUserLocal) {
+            const std::string kAppticketPrefix = "apptickets\\";
+            if (name.rfind(kAppticketPrefix, 0) == 0) {
+                const std::string tail = name.substr(kAppticketPrefix.size());
+                if (!tail.empty() && tail.find('\\') == std::string::npos) {
+                    const int32 cached = oConfigStoreGetBinary(pObject, eConfigStore,
+                        KeyName, Key, KeySize);
+                    if (cached > 0) return cached;
+
+                    AppId_t appId = 0;
+                    try { appId = static_cast<AppId_t>(std::stoul(tail)); } catch (...) { appId = 0; }
+                    if (appId != 0 && LuaConfig::HasDepot(appId, false)) {
+                        const TicketAuthority::Decision decision = TicketAuthority::Resolve(appId);
+                        if (decision.servable && !decision.bytes.empty()) {
+                            if (Key && decision.bytes.size() <= static_cast<size_t>(KeySize)) {
+                                memcpy(Key, decision.bytes.data(), decision.bytes.size());
+                                LOG_DECRYPTIONKEY_INFO("Served appticket for AppId {} from {} ({} bytes)",
+                                                       appId, TicketAuthority::ToString(decision.provenance),
+                                                       decision.bytes.size());
+                                return static_cast<int32>(decision.bytes.size());
+                            }
+                            LOG_DECRYPTIONKEY_WARN("Appticket for AppId {} is too large ({} bytes) for buffer ({} bytes)",
+                                                   appId, decision.bytes.size(), KeySize);
+                        } else {
+                            LOG_DECRYPTIONKEY_DEBUG("No servable appticket for AppId {}: {}", appId, decision.reason);
+                        }
+                    }
+                    return cached;
+                }
+            }
+        }
+
         // Expected shape: ".../<DepotId>\DecryptionKey"
         if (size_t last = name.find("\\DecryptionKey"); last != std::string::npos) {
             if (size_t start = name.find_last_of("\\", last - 1); start != std::string::npos) {

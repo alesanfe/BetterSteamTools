@@ -142,6 +142,32 @@ namespace {
         return result;
     }
 
+    // SteamDRM (.bind) stubs are frozen at the client version the game shipped
+    // with and keep calling the legacy 1-arg ownership-ticket variant,
+    // funcHash 0xC7E71244. The wire layout is identical to the current method:
+    // unAppID + cbMaxTicket in, ticket buffer + app/steam/signature fields out.
+    static void RegisterLegacyAliases() {
+        constexpr uint32 kLegacyOwnershipTicketHash = 0xC7E71244;
+        static constexpr char kOwnerName[] = "IClientUser::GetAppOwnershipTicketExtendedData";
+
+        const ResolvedHandler* source = nullptr;
+        for (const ResolvedHandler& handler : g_Handlers) {
+            if (handler.name == kOwnerName) {
+                source = &handler;
+                break;
+            }
+        }
+        if (!source) return;
+        if (FindHandler(source->interfaceID, kLegacyOwnershipTicketHash)) return;
+
+        ResolvedHandler alias = *source;
+        alias.funcHash = kLegacyOwnershipTicketHash;
+        g_Handlers.push_back(alias);
+
+        LOG_IPC_INFO("Hooks_IPC: aliased legacy SteamDRM ticket hash 0x{:08X} -> {}",
+                     kLegacyOwnershipTicketHash, kOwnerName);
+    }
+
 } // namespace
 
 
@@ -154,6 +180,7 @@ namespace Hooks_IPC {
         // IPCLoader metadata happens inside RegisterHandlers.
         Hooks_IPC_ISteamUser::Register();
         Hooks_IPC_ISteamUtils::Register();
+        RegisterLegacyAliases();
 
         LOG_IPC_INFO("Hooks_IPC: {} handlers registered", g_Handlers.size());
 
