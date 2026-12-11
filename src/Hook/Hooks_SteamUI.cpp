@@ -1,4 +1,5 @@
 #include "Hooks_SteamUI.h"
+#include "Hooks_Package.h"
 #include "HookManager.h"
 #include "HookMacros.h"
 #include "dllmain.h"
@@ -192,6 +193,32 @@ namespace
     CAPTURE_THIS_FUNC(GetAppByID, CSteamApp*, g_pController,void* pThis, AppId_t appId, bool bCreate);
     CAPTURE_THIS_FUNC(MarkAppChange,void*,g_pAppChangeSource,void* pThis,AppId_t appId, EAppChangeFlags changeFlags);
 
+    // Make a CSteamApp look owned. Library visibility is driven by
+    // OwnershipFlags: the removal path clears it to drop an app, so the
+    // addition path must set it or uninstalled lua apps never appear.
+    constexpr uint32 kActiveLicenseMask =
+        k_EAppOwnershipFlags_OwnsLicense |
+        k_EAppOwnershipFlags_FreeLicense |
+        k_EAppOwnershipFlags_SharedLicense;
+
+    inline void ApplyFakeOwnership(CSteamApp* pApp, AppId_t appId)
+    {
+        if (pApp->OwnershipFlags & k_EAppOwnershipFlags_LicenseLocked)
+        {
+            pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(
+                pApp->OwnershipFlags & ~k_EAppOwnershipFlags_LicenseLocked);
+        }
+        if ((pApp->OwnershipFlags & kActiveLicenseMask) == 0)
+        {
+            pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(
+                pApp->OwnershipFlags |
+                k_EAppOwnershipFlags_OwnsLicense |
+                k_EAppOwnershipFlags_LicensePermanent);
+        }
+        const uint32_t t = LuaConfig::GetPurchaseTime(appId);
+        if (t) pApp->PurchasedTime = t;
+    }
+
     // Apps currently downloading/updating (AppStateFlags UpdateRunning/Started).
     // Maintained here on the UI thread; read from other threads under the lock.
     std::mutex g_activeDlMutex;
@@ -214,13 +241,9 @@ namespace
 
             if (LuaConfig::HasDepot(pApp->nAppID, false))
             {
-                uint32_t t = LuaConfig::GetPurchaseTime(pApp->nAppID);
-                if (t)
-                {
-                    pApp->PurchasedTime = t;
-                    LOG_STEAMUI_TRACE("FillInAppOverview: set PurchasedTime={} for appId={}",
-                                      pApp->PurchasedTime, pApp->nAppID);
-                }
+                ApplyFakeOwnership(pApp, pApp->nAppID);
+                LOG_STEAMUI_TRACE("FillInAppOverview: forced ownership for appId={} flags=0x{:X} purchased={}",
+                                  pApp->nAppID, static_cast<uint32>(pApp->OwnershipFlags), pApp->PurchasedTime);
             }
         }
         return oFillInAppOverview(pThis, pAppOverview, pApp);
@@ -232,6 +255,18 @@ namespace
     std::atomic<bool> g_hasPendingRemovals{false};
     std::vector<AppId_t> g_pendingRemovals;
     std::unordered_set<AppId_t> g_removedAppIds;
+
+    // Additions are queued off-thread (license injection runs on a Steam
+    // thread) and applied on the UI thread. appinfo builds CSteamApp entries
+    // asynchronously after injection, so an app that is missing from that table
+    // is re-queued for a bounded grace period instead of being dropped.
+    std::atomic<bool> g_hasPendingAdditions{false};
+    std::vector<AppId_t> g_pendingAdditions;
+    std::unordered_map<AppId_t, std::chrono::steady_clock::time_point> g_additionFirstSeen;
+    constexpr auto kAdditionGracePeriod = std::chrono::seconds(30);
+    // At most this many additions are pushed per frame so a large lua set does
+    // not stall the UI thread.
+    constexpr size_t kMaxAdditionsPerFrame = 64;
 
     // ── Depot-config re-eval (instant-complete self-heal) ──────────────────────
     // When BuildDepotDependency hands Steam an unusable config (empty or all
@@ -248,24 +283,109 @@ namespace
     constexpr int  kMaxReeval      = 8;
     constexpr auto kReevalInterval = std::chrono::seconds(3);
 
+    void DrainAdditions()
+    {
+        std::vector<AppId_t> batch;
+        {
+            std::lock_guard<std::mutex> lock(g_removalMutex);
+            if (g_pendingAdditions.empty()) {
+                g_hasPendingAdditions.store(false, std::memory_order_release);
+                return;
+            }
+            const size_t n = (std::min)(g_pendingAdditions.size(), kMaxAdditionsPerFrame);
+            batch.assign(g_pendingAdditions.begin(), g_pendingAdditions.begin() + n);
+            g_pendingAdditions.erase(g_pendingAdditions.begin(), g_pendingAdditions.begin() + n);
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        size_t pushed = 0;
+        size_t retry = 0;
+        size_t gaveUp = 0;
+        for (AppId_t appId : batch)
+        {
+            // Only touch apps steamui already knows (its CSteamApp table is
+            // built from appinfo). Never bCreate: that creates empty entries
+            // without appinfo and was the crash source this channel avoids.
+            CSteamApp* pApp = oGetAppByID(g_pController, appId, false);
+            if (!pApp)
+            {
+                std::lock_guard<std::mutex> lock(g_removalMutex);
+                const auto it = g_additionFirstSeen.find(appId);
+                if (it == g_additionFirstSeen.end())
+                {
+                    g_additionFirstSeen.emplace(appId, now);
+                    g_pendingAdditions.push_back(appId);
+                    ++retry;
+                }
+                else if (now - it->second < kAdditionGracePeriod)
+                {
+                    g_pendingAdditions.push_back(appId);
+                    ++retry;
+                }
+                else
+                {
+                    LOG_STEAMUI_WARN("RunFrame: appId {} still not in appinfo after {}s, giving up "
+                                     "(not an app id, or appinfo never loaded it)",
+                                     appId,
+                                     std::chrono::duration_cast<std::chrono::seconds>(
+                                         now - it->second).count());
+                    g_additionFirstSeen.erase(it);
+                    ++gaveUp;
+                }
+                continue;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(g_removalMutex);
+                g_additionFirstSeen.erase(appId);
+            }
+            ApplyFakeOwnership(pApp, appId);
+            // AddedOrCreated is "this app just appeared"; AppInfoOrConfig only
+            // updates an existing entry and leaves newly added uninstalled apps
+            // invisible.
+            oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AddedOrCreated);
+            ++pushed;
+        }
+
+        size_t remaining = 0;
+        {
+            // Keep the atomic in the same critical section: QueueAdditions can
+            // race this drain from the file-watcher thread.
+            std::lock_guard<std::mutex> lock(g_removalMutex);
+            remaining = g_pendingAdditions.size();
+            g_hasPendingAdditions.store(remaining != 0, std::memory_order_release);
+        }
+
+        if (pushed || gaveUp)
+            LOG_STEAMUI_INFO("RunFrame: pushed {} app(s) into the library overview "
+                             "({} queued for retry, {} gave up, {} pending)",
+                             pushed, retry, gaveUp, remaining);
+        else if (retry)
+            LOG_STEAMUI_DEBUG("RunFrame: appinfo not ready, {} app(s) queued for retry ({} pending)",
+                              retry, remaining);
+    }
+
     // A full rebuild never lists removed_appid for apps still in the map
     // so re-assert our set after the snapshot is built.
     HOOK_FUNC(BuildCompleteAppOverviewChange, void, void *pController,
               CAppOverview_Change *pChange, void *optionalCallbackSlot)
     {
         oBuildCompleteAppOverviewChange(pController, pChange, optionalCallbackSlot);
+        std::lock_guard<std::mutex> lock(g_removalMutex);
+        if (g_removedAppIds.empty()) return;
+
+        // Clear only after this batch was actually appended. Keeping removed
+        // ids forever makes every later full rebuild carry a removal marker,
+        // which causes Steam to ignore additions in the same change set.
         if (pChange && oRepeatedFieldUint32_Add)
         {
-            std::lock_guard<std::mutex> lock(g_removalMutex);
-            if (!g_removedAppIds.empty())
-            {
-                auto* field = pChange->mutable_removed_appid();
-                for (AppId_t appId : g_removedAppIds) {
-                    oRepeatedFieldUint32_Add(field, &appId);
-                }
-                LOG_STEAMUI_DEBUG("BuildCompleteAppOverviewChange: appended {} removed_appid entries",
-                                  g_removedAppIds.size());
+            auto* field = pChange->mutable_removed_appid();
+            for (AppId_t appId : g_removedAppIds) {
+                oRepeatedFieldUint32_Add(field, &appId);
             }
+            LOG_STEAMUI_DEBUG("BuildCompleteAppOverviewChange: appended and cleared {} removed_appid entries",
+                              g_removedAppIds.size());
+            g_removedAppIds.clear();
         }
     }
 
@@ -275,6 +395,9 @@ namespace
     {
         if (CAPTURE_READY(GetAppByID) && CAPTURE_READY(MarkAppChange))
         {
+            if (g_hasPendingAdditions.load(std::memory_order_acquire))
+                DrainAdditions();
+
             if (g_hasPendingRemovals.load(std::memory_order_acquire))
             {
                 std::vector<AppId_t> draining;
@@ -288,9 +411,9 @@ namespace
                     std::vector<AppId_t> uninstalledAppIds;
                     for (AppId_t appId : draining)
                     {
-                        if (LuaConfig::IsOwned(appId))
+                        if (LuaConfig::IsOwned(appId) || Hooks_Package::HasValidLicense(appId))
                         {
-                            LOG_STEAMUI_DEBUG("RunFrame: appId {} is owned again, skipping removal", appId);
+                            LOG_STEAMUI_DEBUG("RunFrame: appId {} still has a real license, skipping removal", appId);
                             continue;
                         }
                         if (CSteamApp *pApp = oGetAppByID(g_pController, appId, false))
@@ -300,9 +423,12 @@ namespace
                             if (pApp->AppStateFlags == k_EAppStateUninstalled) {
                                 uninstalledAppIds.push_back(appId);
                             }
-                        }
 
-                        oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AppInfoOrConfig);
+                            // MarkAppChange must only run after pApp is known:
+                            // notifying for an app still absent from CSteamApp
+                            // can hit steamui's uninitialized-entry assert.
+                            oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AppInfoOrConfig);
+                        }
                     }
                     if (!uninstalledAppIds.empty()) {
                         std::lock_guard<std::mutex> lock(g_removalMutex);
@@ -405,6 +531,18 @@ namespace Hooks_SteamUI
 
     void Uninstall()
     {
+        // Queued additions/removals only make sense while this hook instance is
+        // driving the UI thread; do not leak them into a hot-reloaded install.
+        {
+            std::lock_guard<std::mutex> lock(g_removalMutex);
+            g_pendingAdditions.clear();
+            g_additionFirstSeen.clear();
+            g_pendingRemovals.clear();
+            g_removedAppIds.clear();
+        }
+        g_hasPendingAdditions.store(false, std::memory_order_release);
+        g_hasPendingRemovals.store(false, std::memory_order_release);
+
         bool sysDetached = false;
         UNHOOK_BEGIN();
         if (g_systemHooksAttached) {
@@ -433,6 +571,10 @@ namespace Hooks_SteamUI
     void QueueRemoval(AppId_t appId)
     {
         std::lock_guard<std::mutex> lock(g_removalMutex);
+        // A lua removal also cancels a still-pending library addition.
+        std::erase(g_pendingAdditions, appId);
+        g_additionFirstSeen.erase(appId);
+        g_hasPendingAdditions.store(!g_pendingAdditions.empty(), std::memory_order_release);
         g_pendingRemovals.push_back(appId);
         g_hasPendingRemovals.store(true, std::memory_order_release);
     }
@@ -445,6 +587,26 @@ namespace Hooks_SteamUI
         if (g_pendingRemovals.empty()) {
             g_hasPendingRemovals.store(false, std::memory_order_release);
         }
+    }
+
+    void QueueAdditions(const std::vector<AppId_t>& appIds)
+    {
+        if (appIds.empty()) return;
+        std::lock_guard<std::mutex> lock(g_removalMutex);
+        for (AppId_t id : appIds)
+        {
+            if (std::ranges::find(g_pendingAdditions, id) == g_pendingAdditions.end())
+                g_pendingAdditions.push_back(id);
+            // Re-queueing restarts the appinfo grace window.
+            g_additionFirstSeen.erase(id);
+            // An app queued for removal and added again is no longer a removal.
+            std::erase(g_pendingRemovals, id);
+            g_removedAppIds.erase(id);
+        }
+        g_hasPendingAdditions.store(true, std::memory_order_release);
+        g_hasPendingRemovals.store(!g_pendingRemovals.empty(), std::memory_order_release);
+        LOG_STEAMUI_INFO("QueueAdditions: {} id(s) queued, {} pending",
+                         appIds.size(), g_pendingAdditions.size());
     }
 
     void QueueReeval(AppId_t appId)

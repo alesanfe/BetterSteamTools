@@ -8,6 +8,9 @@ namespace Hooks_SteamUI {
     void Install();
     void Uninstall();
 
+    // Queues app/depot ids for addition to the library UI. Non-app ids are
+    // ignored by the steamui-side drain once appinfo lookup times out.
+    void QueueAdditions(const std::vector<AppId_t>& appIds);
     // Queues an appId for removal from the library UI
     void QueueRemoval(AppId_t appId);
     // Cancels a queued removal when the app is added again before the UI drains it.

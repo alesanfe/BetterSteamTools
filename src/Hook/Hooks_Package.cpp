@@ -250,6 +250,11 @@ namespace {
         // The first trigger lands seconds after injection — far too early for offline-mode
         // appinfo resolution. The retry window keeps re-triggering idempotently in the background.
         StartLicenseRetryWindow();
+        // License injection only makes Steam believe the apps are owned. The
+        // library's visible set is the steamui-side CSteamApp table, so push the
+        // same ids through the UI addition channel (it retries while appinfo is
+        // still building).
+        Hooks_SteamUI::QueueAdditions(appIds);
         return true;
     }
 
@@ -538,6 +543,12 @@ namespace Hooks_Package {
             return;
         }
         LOG_PACKAGE_INFO("NotifyLicenseChanged: {} added, {} removed", addedIds.size(), removedCount);
+
+        // Newly added apps need the steamui-side ownership push as well.
+        if (!addedIds.empty()) {
+            std::vector<AppId_t> pushedAdditions(addedIds.begin(), addedIds.end());
+            Hooks_SteamUI::QueueAdditions(pushedAdditions);
+        }
 
         // Queue UI removals for the main-thread RunFrame hook to drain.
         // Never touch MarkAppChange from this (FileWatcher) thread.
