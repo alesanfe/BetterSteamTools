@@ -387,6 +387,19 @@ if(OPENSTEAMTOOL_BUILD_TESTS)
     )
     add_test(NAME updater_version_tests COMMAND updater_version_tests)
 
+    # SEC-030: single JSON serialization writer — exact wire-format coverage.
+    add_executable(json_writer_tests
+        tests/json_writer_tests.cpp
+    )
+    target_include_directories(json_writer_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    set_target_properties(json_writer_tests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    add_test(NAME json_writer_tests COMMAND json_writer_tests)
+
 endif()
 
 # SEC-020: libFuzzer harness for the pattern parser — clang-only feature, separate

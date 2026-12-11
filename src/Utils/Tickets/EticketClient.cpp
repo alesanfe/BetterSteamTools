@@ -3,6 +3,7 @@
 #include "OSTPlatform/include/Http.h"
 #include "Utils/Config/LuaConfig.h"
 #include "Utils/Logging/Log.h"
+#include "Utils/Support/JsonWriter.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -146,15 +147,16 @@ namespace {
         }
 
         const std::string nonceHex = ToHex(nonce);
-        std::string reqBody =
-            "{\"app_id\":\"" + std::to_string(appId) + "\",\"nonce\":\"" + nonceHex + "\"";
+        JsonWriter::Object request;
+        request.AddString("app_id", std::to_string(appId))
+               .AddString("nonce", nonceHex);
         // Only send existing_steam_id when we actually have one — an empty/zero
         // value would make the backend refuse (it's read as "a ticket exists but
         // for account 0", i.e. foreign) instead of picking an owner itself.
         if (existingSteamId != 0) {
-            reqBody += ",\"existing_steam_id\":\"" + std::to_string(existingSteamId) + "\"";
+            request.AddString("existing_steam_id", std::to_string(existingSteamId));
         }
-        reqBody += "}";
+        const std::string reqBody = request.Str();
 
         auto r = OSTPlatform::Http::Execute(
             L"POST", EticketUrl().c_str(),
