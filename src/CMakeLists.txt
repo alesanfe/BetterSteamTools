@@ -407,6 +407,9 @@ if(OPENSTEAMTOOL_BUILD_FUZZ)
     set_target_properties(fuzz_pattern_parser PROPERTIES
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED ON
+        # libFuzzer's Windows runtime is a static-CRT/non-component build. Make that
+        # explicit instead of depending on clang-cl's default /MT selection.
+        MSVC_RUNTIME_LIBRARY "MultiThreaded"
     )
     target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
     # MSVC STL emits #pragma detect_mismatch records for its ASan string/vector annotation
@@ -426,7 +429,11 @@ if(OPENSTEAMTOOL_BUILD_FUZZ)
         PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
     find_library(fuzz_asan_runtime NAMES clang_rt.asan_dynamic-x86_64
         PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
-    find_library(fuzz_asan_thunk NAMES clang_rt.asan_dynamic_runtime_thunk-x86_64
+    # Non-component Windows ASan binaries must use the static runtime thunk.
+    # The dynamic-runtime thunk is only for component/DLL builds; pairing it with
+    # libFuzzer's static-CRT runtime leaves the process with mismatched ASan/CRT
+    # ownership and manifests as an unhandled STATUS_BREAKPOINT after fuzzing starts.
+    find_library(fuzz_asan_thunk NAMES clang_rt.asan_static_runtime_thunk-x86_64
         PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
     target_link_libraries(fuzz_pattern_parser PRIVATE
         "${fuzz_runtime}" "${fuzz_asan_runtime}" "${fuzz_asan_thunk}")

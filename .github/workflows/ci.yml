@@ -27,7 +27,9 @@ jobs:
           $cc = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter clang-cl.exe -ErrorAction SilentlyContinue |
                 Where-Object { $_.FullName -match 'Llvm.x64' } | Select-Object -First 1 -ExpandProperty FullName
           if (-not $cc) { $cc = 'clang-cl' }
-          cmake -S src -B build-fuzz -G Ninja "-DCMAKE_CXX_COMPILER=$cc" "-DCMAKE_C_COMPILER=$cc" -DOPENSTEAMTOOL_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          # Release, not RelWithDebInfo: libFuzzer on Windows does not support the
+          # linker /DEBUG mode that CMake emits for RelWithDebInfo.
+          cmake -S src -B build-fuzz -G Ninja "-DCMAKE_CXX_COMPILER=$cc" "-DCMAKE_C_COMPILER=$cc" -DOPENSTEAMTOOL_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build fuzz harness
         shell: pwsh
@@ -38,9 +40,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force fuzz-artifacts | Out-Null
           New-Item -ItemType Directory -Force fuzz-corpus | Out-Null
-          # seed with realistic structure: a minimal valid pattern file
-          '[0x12345678]' | Out-File -FilePath fuzz-corpus\seed1 -Encoding ascii -NoNewline
-          "`nsig = `"48 89 5C 24 ?? 57`"" | Out-File -FilePath fuzz-corpus\seed2 -Encoding ascii -NoNewline -Append
+          # Seed with realistic structure as exact bytes — Out-File can add BOM/CRLF,
+          # and the previous split accidentally put the TOML header and sig in different files.
+          $seed1Text = '[0x12345678]' + "`n" + 'sig = "48 89 5C 24 ?? 57"'
+          $seed2Text = '48 89 5C 24 ?? 57'
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'fuzz-corpus\seed1'), [Text.Encoding]::ASCII.GetBytes($seed1Text))
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'fuzz-corpus\seed2'), [Text.Encoding]::ASCII.GetBytes($seed2Text))
           & .\build-fuzz\fuzz_pattern_parser.exe fuzz-corpus -max_total_time=300 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts\ 2>&1 | Tee-Object -FilePath fuzz-run.log | Select-Object -Last 15
           Write-Output "fuzz exit code: $LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
