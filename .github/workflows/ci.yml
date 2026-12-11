@@ -80,6 +80,44 @@ jobs:
             fuzz-dumps/
           retention-days: 14
 
+  fuzz-pattern-parser-linux:
+    name: Fuzz pattern parser on Linux (SEC-020)
+    runs-on: ubuntu-latest
+    continue-on-error: true  # first Linux validation run; flip to blocking once proven
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure fuzz build (clang + Ninja)
+        run: cmake -S src -B build-fuzz -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DOPENSTEAMTOOL_BUILD_FUZZ=ON -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build fuzz harness
+        run: cmake --build build-fuzz --target fuzz_pattern_parser
+
+      - name: Fuzz for 5 minutes
+        run: |
+          mkdir -p fuzz-artifacts fuzz-corpus
+          printf '%s\n%s' '[0x12345678]' 'sig = "48 89 5C 24 ?? 57"' > fuzz-corpus/seed1
+          printf '%s' '48 89 5C 24 ?? 57' > fuzz-corpus/seed2
+          set +e
+          ./build-fuzz/fuzz_pattern_parser fuzz-corpus -max_total_time=300 -rss_limit_mb=2048 -artifact_prefix=fuzz-artifacts/ -print_final_stats=1 > fuzz-run.log 2>&1
+          code=$?
+          set -e
+          echo "fuzz exit code: $code"
+          tail -25 fuzz-run.log || true
+          exit "$code"
+
+      - name: Upload Linux fuzz artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-results-linux
+          path: |
+            fuzz-artifacts/
+            fuzz-run.log
+            fuzz-corpus/
+          retention-days: 14
+
   signer-vectors:
     name: Manifest signer vectors
     runs-on: windows-latest

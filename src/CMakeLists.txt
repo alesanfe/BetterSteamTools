@@ -420,40 +420,48 @@ if(OPENSTEAMTOOL_BUILD_FUZZ)
     set_target_properties(fuzz_pattern_parser PROPERTIES
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED ON
+    )
+    if(WIN32)
         # libFuzzer's Windows runtime is a static-CRT/non-component build. Make that
         # explicit instead of depending on clang-cl's default /MT selection.
-        MSVC_RUNTIME_LIBRARY "MultiThreaded"
-    )
-    target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
-    # MSVC STL emits #pragma detect_mismatch records for its ASan string/vector annotation
-    # state, but the prebuilt clang fuzzer/ASan runtimes carry a different one — lld-link then
-    # fails with "/failifmismatch: mismatch detected for 'annotate_string'". Disabling the
-    # annotations in our TUs makes every object agree on their absence; the annotations are an
-    # MSVC-only extra ASan signal, not needed under clang's own instrumentation.
-    target_compile_definitions(fuzz_pattern_parser PRIVATE
-        _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
-    execute_process(
-        COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
-        OUTPUT_VARIABLE fuzz_resource_dir
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        COMMAND_ERROR_IS_FATAL ANY
-    )
-    find_library(fuzz_runtime NAMES clang_rt.fuzzer-x86_64
-        PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
-    find_library(fuzz_asan_runtime NAMES clang_rt.asan_dynamic-x86_64
-        PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
-    # Non-component Windows ASan binaries must use the static runtime thunk.
-    # The dynamic-runtime thunk is only for component/DLL builds; pairing it with
-    # libFuzzer's static-CRT runtime leaves the process with mismatched ASan/CRT
-    # ownership and manifests as an unhandled STATUS_BREAKPOINT after fuzzing starts.
-    find_library(fuzz_asan_thunk NAMES clang_rt.asan_static_runtime_thunk-x86_64
-        PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
-    target_link_libraries(fuzz_pattern_parser PRIVATE
-        "${fuzz_runtime}" "${fuzz_asan_runtime}" "${fuzz_asan_thunk}")
-    target_link_options(fuzz_pattern_parser PRIVATE
-        "/WHOLEARCHIVE:${fuzz_asan_thunk}" /INCREMENTAL:NO)
-    add_custom_command(TARGET fuzz_pattern_parser POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${fuzz_resource_dir}/lib/windows/clang_rt.asan_dynamic-x86_64.dll"
-            "$<TARGET_FILE_DIR:fuzz_pattern_parser>")
+        set_property(TARGET fuzz_pattern_parser PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+        target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address /EHsc)
+        # MSVC STL emits #pragma detect_mismatch records for its ASan string/vector annotation
+        # state, but the prebuilt clang fuzzer/ASan runtimes carry a different one — lld-link then
+        # fails with "/failifmismatch: mismatch detected for 'annotate_string'". Disabling the
+        # annotations in our TUs makes every object agree on their absence; the annotations are an
+        # MSVC-only extra ASan signal, not needed under clang's own instrumentation.
+        target_compile_definitions(fuzz_pattern_parser PRIVATE
+            _DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
+        execute_process(
+            COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
+            OUTPUT_VARIABLE fuzz_resource_dir
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        find_library(fuzz_runtime NAMES clang_rt.fuzzer-x86_64
+            PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
+        find_library(fuzz_asan_runtime NAMES clang_rt.asan_dynamic-x86_64
+            PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
+        # Non-component Windows ASan binaries must use the static runtime thunk.
+        # The dynamic-runtime thunk is only for component/DLL builds; pairing it with
+        # libFuzzer's static-CRT runtime leaves the process with mismatched ASan/CRT
+        # ownership and manifests as an unhandled STATUS_BREAKPOINT after fuzzing starts.
+        find_library(fuzz_asan_thunk NAMES clang_rt.asan_static_runtime_thunk-x86_64
+            PATHS "${fuzz_resource_dir}/lib/windows" NO_DEFAULT_PATH REQUIRED)
+        target_link_libraries(fuzz_pattern_parser PRIVATE
+            "${fuzz_runtime}" "${fuzz_asan_runtime}" "${fuzz_asan_thunk}")
+        target_link_options(fuzz_pattern_parser PRIVATE
+            "/WHOLEARCHIVE:${fuzz_asan_thunk}" /INCREMENTAL:NO)
+        add_custom_command(TARGET fuzz_pattern_parser POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${fuzz_resource_dir}/lib/windows/clang_rt.asan_dynamic-x86_64.dll"
+                "$<TARGET_FILE_DIR:fuzz_pattern_parser>")
+    else()
+        # Linux clang links the correct fuzzer/ASan runtimes itself. This is the
+        # canonical long-running fuzz leg: the parser core is platform-independent
+        # and Windows ASan/libFuzzer remains an upstream-runtime smoke target.
+        target_compile_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address)
+        target_link_options(fuzz_pattern_parser PRIVATE -fsanitize=fuzzer,address)
+    endif()
 endif()
