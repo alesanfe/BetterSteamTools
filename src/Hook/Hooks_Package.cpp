@@ -3,7 +3,10 @@
 #include "Hooks_SteamUI.h"
 #include "dllmain.h"
 #include "Utils/HookSupport/VehCommon.h"
+#include "Utils/SteamMetadata/PatternLoader.h"
+#include "OSTPlatform/include/Memory.h"
 #include "OSTPlatform/include/Thread.h"
+#include <windows.h>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -34,6 +37,117 @@ namespace {
 
     constexpr PackageId_t kInjectedPackageId = 0;
     constexpr uint64_t kInjectedPkgAccessToken = 10660652434190618804ull;
+
+    HOOK_FUNC(DepotLicenseGate, bool, void* pUser, AppId_t depotId, AppId_t appId) {
+        // Lua-configured ids include depot ids as well as app ids. Steam asks
+        // this gate before some depot lists have been materialized, so letting
+        // configured depots through here avoids rejecting them during that
+        // startup window. Unconfigured ids keep Steam's original answer.
+        if (LuaConfig::HasDepot(depotId, false)) {
+            static std::atomic<uint32_t> logged{0};
+            const uint32_t n = logged.fetch_add(1, std::memory_order_relaxed);
+            if (n < 5 || n % 100 == 0) {
+                LOG_PACKAGE_DEBUG("DepotLicenseGate: lua depot {} granted (app {})", depotId, appId);
+            }
+            return true;
+        }
+        return oDepotLicenseGate(pUser, depotId, appId);
+    }
+
+    // Resolve and validate DepotLicenseGate before hooking it. Unlike ordinary
+    // hooks this symbol is optional: the default steam-monitor tables do not
+    // currently publish it, while enriched third-party tables do. A bad or
+    // absent entry must leave the feature disabled without producing the global
+    // missing-signature popup.
+    void* ResolveDepotLicenseGate() {
+        void* address = PatternLoader::FindPattern(client_hModule, "DepotLicenseGate", false);
+        if (!address) {
+            LOG_PACKAGE_INFO("DepotLicenseGate: signature table has no entry; optional hook disabled");
+            return nullptr;
+        }
+
+        const auto image = OSTPlatform::Memory::GetModuleImage(client_hModule);
+        if (!image || !image->base || image->size == 0) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: GetModuleImage failed; optional hook disabled");
+            return nullptr;
+        }
+
+        uint8_t* base = image->base;
+        const size_t imageSize = image->size;
+        const uintptr_t addressValue = reinterpret_cast<uintptr_t>(address);
+        const uintptr_t baseValue = reinterpret_cast<uintptr_t>(base);
+        if (addressValue < baseValue || addressValue - baseValue >= imageSize) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: resolved address {} outside module image [{}..+0x{:X}]; optional hook disabled",
+                              address, static_cast<const void*>(base), imageSize);
+            return nullptr;
+        }
+
+        if (imageSize < sizeof(IMAGE_DOS_HEADER)) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: module image too small for DOS header; optional hook disabled");
+            return nullptr;
+        }
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: bad DOS signature; optional hook disabled");
+            return nullptr;
+        }
+
+        const size_t ntOffset = static_cast<size_t>(dos->e_lfanew);
+        if (ntOffset > imageSize || imageSize - ntOffset < sizeof(IMAGE_NT_HEADERS64)) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: NT header outside module image; optional hook disabled");
+            return nullptr;
+        }
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + ntOffset);
+        if (nt->Signature != IMAGE_NT_SIGNATURE ||
+            nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+            nt->OptionalHeader.SizeOfImage > imageSize) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: malformed NT headers; optional hook disabled");
+            return nullptr;
+        }
+
+        // Signature-table corruption or a stale RVA can land inside a random
+        // byte sequence. RtlLookupFunctionEntry proves that the byte is exactly
+        // a function entry in the module's unwind data; it is a cheap sanity
+        // check before giving Detours an executable target.
+        DWORD64 unwindImageBase = 0;
+        PRUNTIME_FUNCTION runtimeFunction = RtlLookupFunctionEntry(
+            static_cast<DWORD64>(addressValue), &unwindImageBase, nullptr);
+        if (!runtimeFunction) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: no unwind metadata at {}; optional hook disabled", address);
+            return nullptr;
+        }
+        if (unwindImageBase != static_cast<DWORD64>(baseValue)) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: unwind image base 0x{:X} != module base 0x{:X}; optional hook disabled",
+                              static_cast<uint64_t>(unwindImageBase), static_cast<uint64_t>(baseValue));
+            return nullptr;
+        }
+        if (runtimeFunction->BeginAddress >= imageSize ||
+            addressValue != baseValue + runtimeFunction->BeginAddress) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: resolved address is not an exact function entry "
+                              "(begin RVA=0x{:X}); optional hook disabled",
+                              runtimeFunction->BeginAddress);
+            return nullptr;
+        }
+
+        MEMORY_BASIC_INFORMATION memoryInfo{};
+        if (VirtualQuery(address, &memoryInfo, sizeof(memoryInfo)) == 0) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: VirtualQuery failed (error={}); optional hook disabled", GetLastError());
+            return nullptr;
+        }
+        const DWORD protect = memoryInfo.Protect & 0xFF;
+        const bool executable = memoryInfo.State == MEM_COMMIT &&
+            (protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ ||
+             protect == PAGE_EXECUTE_READWRITE || protect == PAGE_EXECUTE_WRITECOPY);
+        if (!executable) {
+            LOG_PACKAGE_ERROR("DepotLicenseGate: target memory not executable (state=0x{:X} protect=0x{:X}); optional hook disabled",
+                              memoryInfo.State, memoryInfo.Protect);
+            return nullptr;
+        }
+
+        LOG_PACKAGE_INFO("DepotLicenseGate: resolved at {} in steamclient image base {}",
+                         address, static_cast<const void*>(base));
+        return address;
+    }
 
     bool MarkLicenseAsChangedAndProcessUpdates() {
         if (!g_pCUser || !oMarkLicenseAsChanged || !oProcessPendingLicenseUpdates) {
@@ -343,12 +457,32 @@ namespace Hooks_Package {
         HOOK_BEGIN();
         INSTALL_HOOK_C(CheckAppOwnership);
         HOOK_END();
+
+        // Keep the optional gate in its own Detours transaction. An Attach
+        // failure here must not disturb the already-installed ownership hook.
+        if (void* gateTarget = ResolveDepotLicenseGate()) {
+            oDepotLicenseGate = reinterpret_cast<DepotLicenseGate_t>(gateTarget);
+            HOOK_BEGIN();
+            if (!OSTPlatform::Detour::Attach(reinterpret_cast<void**>(&oDepotLicenseGate),
+                                             reinterpret_cast<void*>(hkDepotLicenseGate))) {
+                LOG_PACKAGE_WARN("DepotLicenseGate: DetourAttach failed; optional hook disabled");
+                oDepotLicenseGate = nullptr;
+                _ost_detour_transaction_ok_ = false;
+            }
+            HOOK_END();
+        }
     }
 
     void Uninstall() {
         UNHOOK_BEGIN();
         UNINSTALL_HOOK_C(CheckAppOwnership);
         UNHOOK_END();
+
+        if (oDepotLicenseGate) {
+            UNHOOK_BEGIN();
+            UNINSTALL_HOOK(DepotLicenseGate);
+            UNHOOK_END();
+        }
     }
 
     void NotifyLicenseChanged() {

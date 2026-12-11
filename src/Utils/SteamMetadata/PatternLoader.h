@@ -9,8 +9,11 @@ namespace PatternLoader {
     // Load metadata before installing hooks for a module.
     bool Load(OSTPlatform::DynamicLibrary::ModuleHandle module, const std::string& dllPath, const std::string& component);
 
-    // Resolve by RVA first, then fall back to signature scanning.
-    void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module, const char* funcName);
+    // Resolve by RVA first, then fall back to signature scanning. Optional
+    // hooks pass reportMissing=false so a symbol absent from the current table
+    // does not turn into a user-facing missing-signature warning.
+    void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module,
+                      const char* funcName, bool reportMissing = true);
 
     // Report unresolved functions after all hooks have been installed.
     void ReportMissingFunctions();

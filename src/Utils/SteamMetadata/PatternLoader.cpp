@@ -21,6 +21,8 @@ static_assert(Fnv1aHash("BBuildAndAsyncSendFrame") == 0x82428E37u,
               "FNV-1a mismatch for BBuildAndAsyncSendFrame");
 static_assert(Fnv1aHash("BuildDepotDependency") == 0xC37F2D8Eu,
               "FNV-1a mismatch for BuildDepotDependency");
+static_assert(Fnv1aHash("DepotLicenseGate") == 0xDE81583Bu,
+              "FNV-1a mismatch for DepotLicenseGate");
 
 namespace {
 
@@ -120,7 +122,8 @@ bool Load(OSTPlatform::DynamicLibrary::ModuleHandle module, const std::string& d
     return false;
 }
 
-void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module, const char* funcName)
+void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module,
+                  const char* funcName, bool reportMissing)
 {
     // If the whole module's pattern file failed to load, stay quiet — the
     // user already saw one popup and the main.log already has the warning.
@@ -137,15 +140,19 @@ void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module, const char* 
         // Load() was never called for this module.
         LOG_WARN("PatternLoader: FindPattern called for module that was never loaded "
                  "('{}')", funcName);
-        g_missingFunctions.emplace_back(funcName);
+        if (reportMissing) g_missingFunctions.emplace_back(funcName);
         return nullptr;
     }
 
     auto& map = mapIt->second;
     auto entryIt = map.find(key);
     if (entryIt == map.end()) {
-        LOG_WARN("PatternLoader: no entry for '{}' (key=0x{:08X})", funcName, key);
-        g_missingFunctions.emplace_back(funcName);
+        if (reportMissing) {
+            LOG_WARN("PatternLoader: no entry for '{}' (key=0x{:08X})", funcName, key);
+            g_missingFunctions.emplace_back(funcName);
+        } else {
+            LOG_DEBUG("PatternLoader: optional entry '{}' absent (key=0x{:08X})", funcName, key);
+        }
         return nullptr;
     }
 
@@ -181,7 +188,7 @@ void* FindPattern(OSTPlatform::DynamicLibrary::ModuleHandle module, const char* 
         LOG_WARN("PatternLoader: entry for '{}' has neither rva nor sig", funcName);
     }
 
-    g_missingFunctions.emplace_back(funcName);
+    if (reportMissing) g_missingFunctions.emplace_back(funcName);
     return nullptr;
 }
 
