@@ -61,7 +61,8 @@ const ManifestSignature::SharedVector* FindVector(const char* name)
 ManifestSignature::Fields FieldsOf(const ManifestSignature::SharedVector& v)
 {
     return ManifestSignature::Fields{v.schemaVersion, v.version, v.path, v.sha256,
-                                     v.keyId, v.generatedAt, v.expiresAt, v.signature};
+                                     v.keyId, v.generatedAt, v.expiresAt, v.signature,
+                                     v.minLuaToolsVersion, v.minBstVersion};
 }
 
 const std::pair<const char*, const char*>* KeysOf(const ManifestSignature::SharedVector& v,
