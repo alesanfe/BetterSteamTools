@@ -340,7 +340,12 @@ namespace {
             const bool executable = EndsWithInsensitive(module.path, ".exe");
             const bool dll = EndsWithInsensitive(module.path, ".dll");
             if (!executable && !dll) continue;
-            if (module.size < kMinPackedModuleBytes) {
+            // Always scan the main game executable regardless of size (OpenSteam001
+            // PR121): Denuvo packs the .exe itself, and titles whose main executable
+            // is smaller than 80 MB were silently skipped -> denuvo never detected
+            // -> auth never engaged -> 8850000A. The size floor stays for DLLs,
+            // which is the perf optimization it was designed for.
+            if (!executable && module.size < kMinPackedModuleBytes) {
                 LOG_PIPE_TRACE("DenuvoAuth: module skipped below packed size floor path={} size={} ({:.2f} MB) min={} ({:.2f} MB)",
                                module.path,
                                module.size,

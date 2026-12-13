@@ -165,6 +165,15 @@ namespace {
         } else {
             auth.denuvo = ScanProtection(process.pid).denuvoDetected;
         }
+        // Scan-miss fallback (OpenSteam001 PR121/PR140): some Denuvo builds slip
+        // both the OEP and legacy-string heuristics. An injected EncryptedAppTicket
+        // for this app is a strong user-intent signal — tickets are only installed
+        // for ticket-gated games — so engage the auth path instead of giving up.
+        if (!auth.denuvo &&
+            !AppTicket::GetEncryptedTicketFromCredentialStore(appId).empty()) {
+            LOG_PIPE_INFO("DenuvoAuth: scan missed but injected eticket present; treating as Denuvo appid={}", appId);
+            auth.denuvo = true;
+        }
         if (!auth.denuvo) auth.stage = Stage::None;
     }
 
