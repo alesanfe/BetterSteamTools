@@ -39,6 +39,10 @@ std::string CanonicalPayloadImpl(const Fields& f)
     out += f.keyId;           out += '\n';
     out += f.generatedAt;     out += '\n';
     out += f.expiresAt;       out += '\n';
+    // INT-002: compat fields append only when present, fixed order — mirrors
+    // ManifestSignature.CanonicalPayload in LuaTools byte-for-byte.
+    if (!f.minLuaToolsVersion.empty()) { out += f.minLuaToolsVersion; out += '\n'; }
+    if (!f.minBstVersion.empty())      { out += f.minBstVersion;      out += '\n'; }
     return out;
 }
 
@@ -200,7 +204,8 @@ int RunSharedVectorSelfTest()
     int failures = 0;
     for (const auto& v : kSharedVectors) {
         Fields f{v.schemaVersion, v.version, v.path, v.sha256,
-                 v.keyId, v.generatedAt, v.expiresAt, v.signature};
+                 v.keyId, v.generatedAt, v.expiresAt, v.signature,
+                 v.minLuaToolsVersion, v.minBstVersion};
         std::vector<uint8_t> pk;
         if (!Base64Decode(v.publicKeyB64, pk) || pk.size() != 32) {
             ++failures;

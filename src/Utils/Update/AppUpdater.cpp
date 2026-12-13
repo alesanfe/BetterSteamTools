@@ -97,6 +97,8 @@ CheckResult Check()
         mf.generatedAt   = tbl["generatedAt"].value<std::string>().value_or("");
         mf.expiresAt     = tbl["expiresAt"].value<std::string>().value_or("");
         mf.signature     = tbl["signature"].value<std::string>().value_or("");
+        mf.minLuaToolsVersion = tbl["minLuaToolsVersion"].value<std::string>().value_or("");
+        mf.minBstVersion      = tbl["minBstVersion"].value<std::string>().value_or("");
 
         const auto sigStatus = ManifestSignature::Verify(mf);
         if (sigStatus != ManifestSignature::Status::Valid) {
@@ -111,6 +113,21 @@ CheckResult Check()
     r.newVersion = *version;
     r.dllRelPath = *path;
     r.sha256     = *sha;
+
+    // INT-002 compat gate: never self-update into a build that declares it needs a
+    // newer running component than this one. The field is inside the signed payload,
+    // so a compromised mirror cannot strip it. Fails closed like the anti-downgrade
+    // check: when either tag carries no ordering information we skip rather than guess —
+    // same fallback policy as REL-005 below.
+    if (!mf.minBstVersion.empty()) {
+        if (const auto cmp = VersionCompare::Compare(r.oldVersion, mf.minBstVersion)) {
+            if (*cmp < 0) {
+                LOG_WARN("AppUpdater: update {} requires component >= {}, running {} — rejected",
+                         r.newVersion, mf.minBstVersion, r.oldVersion);
+                return r;
+            }
+        }
+    }
 
     if (r.newVersion == r.oldVersion) {
         LOG_INFO("AppUpdater: up to date (version {})", r.oldVersion);

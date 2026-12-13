@@ -34,6 +34,14 @@ def canonical_payload(fields: dict) -> bytes:
              fields["schemaVersion"], fields["version"], fields["path"],
              fields["sha256"], fields["keyId"], fields["generatedAt"],
              fields["expiresAt"]]
+    # INT-002: compat gates append only when present, fixed order — mirrors
+    # ManifestSignature.CanonicalPayload (C#) and CanonicalPayloadImpl (C++).
+    # Presence itself is signature-committed: the gate can neither be stripped
+    # from nor injected into a signed manifest.
+    if fields.get("minLuaToolsVersion"):
+        parts.append(fields["minLuaToolsVersion"])
+    if fields.get("minBstVersion"):
+        parts.append(fields["minBstVersion"])
     return ("\n".join(parts) + "\n").encode("utf-8")
 
 
@@ -104,6 +112,10 @@ def cmd_sign(args) -> int:
         "generatedAt": iso_now(),
         "expiresAt": iso_in(args.expire_days),
     }
+    if args.min_luatools_version:
+        fields["minLuaToolsVersion"] = args.min_luatools_version
+    if args.min_bst_version:
+        fields["minBstVersion"] = args.min_bst_version
     sig = sk.sign(canonical_payload(fields)).signature
     lines = [
         f'schemaVersion = "{fields["schemaVersion"]}"',
@@ -113,8 +125,12 @@ def cmd_sign(args) -> int:
         f'keyId         = "{fields["keyId"]}"',
         f'generatedAt   = "{fields["generatedAt"]}"',
         f'expiresAt     = "{fields["expiresAt"]}"',
-        f'signature     = "{base64.b64encode(sig).decode()}"',
     ]
+    if "minLuaToolsVersion" in fields:
+        lines.append(f'minLuaToolsVersion = "{fields["minLuaToolsVersion"]}"')
+    if "minBstVersion" in fields:
+        lines.append(f'minBstVersion      = "{fields["minBstVersion"]}"')
+    lines.append(f'signature     = "{base64.b64encode(sig).decode()}"')
     with open(args.out, "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print(f"signed manifest written to {args.out} (keyId={args.key_id})")
@@ -134,6 +150,10 @@ def main() -> int:
     s.add_argument("--sha256", required=True)
     s.add_argument("--key-id", default="bst-manifest-2026-12")
     s.add_argument("--expire-days", type=int, default=365)
+    s.add_argument("--min-luatools-version", default=None,
+                   help="INT-002: minimum LuaTools version this build requires (signed)")
+    s.add_argument("--min-bst-version", default=None,
+                   help="INT-002: minimum running BST component version for self-update (signed)")
     s.add_argument("--out", default="latest.toml")
     args = ap.parse_args()
     if args.cmd == "verify":

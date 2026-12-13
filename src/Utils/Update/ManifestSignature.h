@@ -31,6 +31,11 @@ struct Fields {
     std::string generatedAt;
     std::string expiresAt;
     std::string signature;   // empty = unsigned
+    // INT-002 version-compat gates. absent/empty = no floor. When present they are
+    // inside the signed payload (appended after expiresAt, fixed order, only when
+    // present), so a compromised mirror can neither strip nor inject them.
+    std::string minLuaToolsVersion;
+    std::string minBstVersion;
 };
 
 // Canonical payload — MUST match C# ManifestSignature.CanonicalPayload byte-for-byte:
