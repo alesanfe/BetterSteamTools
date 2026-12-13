@@ -84,6 +84,7 @@ CheckResult Check()
     // serve both a fake DLL and its hash. The Ed25519 signature anchors trust in a public
     // key compiled into this DLL. Signing is live in the release pipeline since
     // v1.1.1-fork.3 — unsigned manifests are now rejected exactly like invalid ones.
+    std::string minBstVersion;  // INT-002: hoisted out of the verification scope — the compat gate below needs it after the block closes
     {
         static std::once_flag selfTestOnce;
         std::call_once(selfTestOnce, [] { ManifestSignature::RunSharedVectorSelfTest(); });
@@ -99,6 +100,7 @@ CheckResult Check()
         mf.signature     = tbl["signature"].value<std::string>().value_or("");
         mf.minLuaToolsVersion = tbl["minLuaToolsVersion"].value<std::string>().value_or("");
         mf.minBstVersion      = tbl["minBstVersion"].value<std::string>().value_or("");
+        minBstVersion         = mf.minBstVersion;
 
         const auto sigStatus = ManifestSignature::Verify(mf);
         if (sigStatus != ManifestSignature::Status::Valid) {
@@ -119,11 +121,11 @@ CheckResult Check()
     // so a compromised mirror cannot strip it. Fails closed like the anti-downgrade
     // check: when either tag carries no ordering information we skip rather than guess —
     // same fallback policy as REL-005 below.
-    if (!mf.minBstVersion.empty()) {
-        if (const auto cmp = VersionCompare::Compare(r.oldVersion, mf.minBstVersion)) {
+    if (!minBstVersion.empty()) {
+        if (const auto cmp = VersionCompare::Compare(r.oldVersion, minBstVersion)) {
             if (*cmp < 0) {
                 LOG_WARN("AppUpdater: update {} requires component >= {}, running {} — rejected",
-                         r.newVersion, mf.minBstVersion, r.oldVersion);
+                         r.newVersion, minBstVersion, r.oldVersion);
                 return r;
             }
         }
